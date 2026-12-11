@@ -1103,6 +1103,61 @@ body[data-mode="study"] .question-text {
   border-radius: 10px;
 }
 
+/* User Guide Modal */
+.guide-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 0.92rem;
+}
+
+.guide-block {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 14px;
+}
+
+.guide-block h3 {
+  margin: 0 0 6px;
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--primary);
+}
+
+.guide-block p {
+  margin: 0 0 6px;
+  color: var(--text);
+}
+
+.guide-block p:last-child {
+  margin-bottom: 0;
+}
+
+.guide-block ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.guide-block li {
+  margin-bottom: 5px;
+  color: var(--text);
+}
+
+.guide-block li:last-child {
+  margin-bottom: 0;
+}
+
+.guide-kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
 .tap-hint {
   padding: 0 20px 14px;
   font-size: 0.8rem;

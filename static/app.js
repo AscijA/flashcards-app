@@ -430,6 +430,10 @@
       e.stopPropagation();
       menu.hidden = !menu.hidden;
     });
+    document.getElementById("guideMenuBtn")?.addEventListener("click", () => {
+      menu.hidden = true;
+      openUserGuideModal();
+    });
     document.getElementById("changePwBtn")?.addEventListener("click", () => {
       menu.hidden = true;
       openChangePasswordModal();
@@ -442,6 +446,73 @@
       state.user = null;
       navigate("/login", true);
     });
+  }
+
+  function openUserGuideModal() {
+    openModal(
+      "📖 Korisničko uputstvo",
+      `
+      <div class="guide-content">
+        <div class="guide-block">
+          <h3>1. Organizacija gradiva</h3>
+          <p>Gradivo je podijeljeno u tri jednostavna nivoa:</p>
+          <ul>
+            <li><strong>Predmet</strong> — npr. <em>Patologija</em>, <em>Mikrobiologija</em>.</li>
+            <li><strong>Grupa</strong> — npr. <em>Ispit 1</em>, <em>Ispit 2</em>, <em>Histopatologija</em>.</li>
+            <li><strong>Podteme i kartice</strong> — kartice unutar grupe su organizovane po podtemama radi lakšeg filtriranja.</li>
+          </ul>
+        </div>
+
+        <div class="guide-block">
+          <h3>2. Učenje kartica</h3>
+          <ul>
+            <li>Dodirni karticu bilo gdje da prikažeš ili sakriješ odgovor.</li>
+            <li>Na <strong>mobitelu</strong> prevuci karticu prstom lijevo ili desno za sljedeću/prethodnu karticu.</li>
+            <li>Na <strong>računaru</strong> koristi <span class="guide-kbd">←</span> <span class="guide-kbd">→</span> za kretanje i <span class="guide-kbd">Space</span> ili <span class="guide-kbd">Enter</span> za okretanje.</li>
+            <li>Označi kartice sa <strong>✅ Znam</strong> ili <strong>📌 Ponovi</strong> — napredak se automatski čuva na tvom računu.</li>
+            <li>Koristi dugme <strong>Lista / 1-po-1</strong> za pregled svih kartica odjednom po podtemama, <strong>🔀</strong> za miješanje, te filtere i pretragu na vrhu.</li>
+          </ul>
+        </div>
+
+        <div class="guide-block">
+          <h3>3. Dodavanje i uređivanje kartica (tekst i slike)</h3>
+          <ul>
+            <li>Klikni <strong>+ Kartica</strong> u grupi ili <strong>✏️ Uredi</strong> na bilo kojoj svojoj kartici.</li>
+            <li>Na prednjoj i zadnjoj strani možeš staviti <strong>tekst, sliku ili oboje</strong>.</li>
+            <li>Sliku možeš uslikati kamerom, izabrati iz galerije ili zalijepiti direktno sa <span class="guide-kbd">Ctrl+V</span>.</li>
+            <li>Klikni <strong>🔍</strong> na slici tokom učenja da je otvoriš u punoj veličini.</li>
+            <li>U odgovoru možeš praviti liste tako što red započneš sa <code>- </code>.</li>
+          </ul>
+        </div>
+
+        <div class="guide-block">
+          <h3>4. Dijeljenje sa kolegama (🌐 Javno)</h3>
+          <ul>
+            <li>Klikni <strong>🔗 Podijeli</strong> na predmetu ili grupi i uključi opciju <strong>Javno</strong>.</li>
+            <li>Javni špilovi se automatski prikazuju drugim korisnicima na početnoj stranici pod <em>Podijeljeni špilovi drugih korisnika</em>, a možeš im poslati i direktni link.</li>
+            <li>Svaki korisnik ima svoj <strong>nezavisan napredak</strong> (Znam/Ponovi) na tuđim javnim karticama.</li>
+            <li>Dugme <strong>📋 Kopiraj sebi</strong> pravi tvoju vlastitu kopiju tuđeg špila koju možeš slobodno mijenjati.</li>
+          </ul>
+        </div>
+
+        <div class="guide-block">
+          <h3>5. Uvoz, izvoz i korisni savjeti</h3>
+          <ul>
+            <li>U meniju <strong>⋯</strong> unutar grupe imaš: masovni uvoz (brzi tekst, JSON, HTML), izvoz u JSON ili <strong>HTML (offline)</strong> fajl, te <strong>Resetuj napredak</strong> prije ponovnog prelaska gradiva.</li>
+            <li>Dugme <strong>🌙 / ☀️</strong> mijenja tamnu i svijetlu temu, a u meniju <strong>👤</strong> možeš promijeniti lozinku.</li>
+            <li><strong>Savjet za mobitel:</strong> u meniju browsera izaberi <em>Dodaj na početni ekran</em> (Add to Home Screen) da otvaraš kartice jednim dodirom kao aplikaciju.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" class="icon-btn primary" id="guideCloseOk">Razumijem</button>
+      </div>
+      `,
+      (body) => {
+        body.querySelector("#guideCloseOk").addEventListener("click", closeModal);
+      }
+    );
   }
 
   function openChangePasswordModal() {
@@ -584,10 +655,12 @@
             </div>
             <div class="top-actions">
               <button type="button" class="icon-btn primary" id="newSubjectTopBtn">+ Predmet</button>
+              <button type="button" class="icon-btn icon-only" id="guideTopBtn" title="Korisničko uputstvo">❓</button>
               <button type="button" class="icon-btn icon-only" data-theme-toggle title="Promijeni temu">${themeIcon()}</button>
               <div class="menu-wrap">
                 <button type="button" class="icon-btn icon-only" id="accountMenuBtn" title="Račun">👤</button>
                 <div class="dropdown-menu" id="accountMenu" hidden>
+                  <button type="button" class="dropdown-item" id="guideMenuBtn">📖 Korisničko uputstvo</button>
                   <button type="button" class="dropdown-item" id="changePwBtn">🔑 Promijeni lozinku</button>
                   <div class="dropdown-sep"></div>
                   <button type="button" class="dropdown-item danger" id="logoutBtn">🚪 Odjavi se</button>
@@ -759,6 +832,7 @@
     bindAccountMenu();
 
     document.getElementById("newSubjectTopBtn").addEventListener("click", () => openSubjectModal());
+    document.getElementById("guideTopBtn").addEventListener("click", () => openUserGuideModal());
     document.getElementById("emptyNewSubjectBtn")?.addEventListener("click", () => openSubjectModal());
 
     appRoot.querySelectorAll("[data-open-group]").forEach((el) => {
