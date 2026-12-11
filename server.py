@@ -482,6 +482,9 @@ class AppHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
+        if status >= 400:
+            self.close_connection = True
+            self.send_header("Connection", "close")
         for k, v in extra_headers or []:
             self.send_header(k, v)
         self.end_headers()
