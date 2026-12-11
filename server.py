@@ -485,7 +485,8 @@ class AppHandler(BaseHTTPRequestHandler):
         for k, v in extra_headers or []:
             self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def _send_bytes(
         self,
@@ -503,7 +504,11 @@ class AppHandler(BaseHTTPRequestHandler):
         for k, v in extra_headers or []:
             self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_HEAD(self) -> None:
+        self.do_GET()
 
     def _read_json(self) -> dict | None:
         try:
