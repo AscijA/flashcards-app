@@ -1,0 +1,969 @@
+<!DOCTYPE html>
+<html lang="bs" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>{{PAGE_TITLE}}</title>
+  <style>
+    :root {
+      --bg: #f4f6fb;
+      --surface: #ffffff;
+      --surface-alt: #eef2ff;
+      --surface-back: #f0fdf4;
+      --text: #182033;
+      --text-muted: #5b667d;
+      --border: #dce2ef;
+      --primary: #3b5bdb;
+      --primary-soft: rgba(59, 91, 219, 0.12);
+      --fungi: #9c36b5;
+      --fungi-soft: rgba(156, 54, 181, 0.12);
+      --parasite: #0ca678;
+      --parasite-soft: rgba(12, 166, 120, 0.12);
+      --warn: #e67700;
+      --warn-soft: rgba(230, 119, 0, 0.14);
+      --success: #2b8a3e;
+      --shadow: 0 8px 24px rgba(20, 30, 55, 0.08);
+      --radius: 18px;
+    }
+
+    [data-theme="dark"] {
+      --bg: #0f1420;
+      --surface: #182032;
+      --surface-alt: #1f2a42;
+      --surface-back: #142923;
+      --text: #edf2ff;
+      --text-muted: #9aa6c1;
+      --border: #2a3652;
+      --primary: #748ffc;
+      --primary-soft: rgba(116, 143, 252, 0.16);
+      --fungi: #da77f2;
+      --fungi-soft: rgba(218, 119, 242, 0.16);
+      --parasite: #38d9a9;
+      --parasite-soft: rgba(56, 217, 169, 0.16);
+      --warn: #fcc419;
+      --warn-soft: rgba(252, 196, 25, 0.16);
+      --success: #51cf66;
+      --shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      padding-bottom: calc(24px + env(safe-area-inset-bottom));
+    }
+
+    /* Sticky Top Header */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: calc(10px + env(safe-area-inset-top)) 16px 12px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+    }
+
+    .topbar-inner {
+      max-width: 820px;
+      margin: 0 auto;
+    }
+
+    .brand-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .brand-title {
+      font-size: 1.15rem;
+      font-weight: 800;
+      margin: 0;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-sub {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .top-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .icon-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      border-radius: 12px;
+      padding: 8px 12px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      min-height: 40px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .icon-btn.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+
+    /* Filter Chips & Search */
+    .controls-row {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .chips {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+      scrollbar-width: none;
+    }
+    .chips::-webkit-scrollbar {
+      display: none;
+    }
+
+    .chip {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-muted);
+      padding: 7px 13px;
+      border-radius: 999px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+      min-height: 36px;
+      transition: all 0.15s ease;
+    }
+
+    .chip.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+
+    .chip[data-filter="gljive"].active {
+      background: var(--fungi);
+      border-color: var(--fungi);
+    }
+
+    .chip[data-filter="paraziti"].active {
+      background: var(--parasite);
+      border-color: var(--parasite);
+    }
+
+    .chip[data-filter="ponovi"].active {
+      background: var(--warn);
+      border-color: var(--warn);
+    }
+
+    .search-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    .search-input {
+      flex: 1;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      border-radius: 12px;
+      padding: 9px 14px;
+      font-size: 0.95rem;
+      outline: none;
+      min-height: 42px;
+    }
+    .search-input:focus {
+      border-color: var(--primary);
+    }
+
+    /* Main Container */
+    .container {
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 16px;
+    }
+
+    /* Progress Bar */
+    .progress-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .progress-bar {
+      flex: 1;
+      height: 8px;
+      background: var(--border);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: var(--primary);
+      width: 0%;
+      transition: width 0.25s ease;
+    }
+
+    /* Subcategory Filter Bar */
+    .subchips {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      margin-bottom: 14px;
+      padding-bottom: 2px;
+      scrollbar-width: none;
+    }
+    .subchips::-webkit-scrollbar {
+      display: none;
+    }
+    .subchip {
+      border: 1px dashed var(--border);
+      background: transparent;
+      color: var(--text-muted);
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .subchip.active {
+      border-style: solid;
+      border-color: var(--primary);
+      background: var(--primary-soft);
+      color: var(--primary);
+    }
+
+    /* Modes: Study Mode (Single Card) vs List Mode (All Cards) */
+    body[data-mode="study"] .group-heading {
+      display: none;
+    }
+
+    body[data-mode="study"] .cards-list {
+      display: block;
+    }
+
+    body[data-mode="study"] .flashcard {
+      display: none;
+    }
+
+    body[data-mode="study"] .flashcard.current-study-card {
+      display: block;
+      min-height: 330px;
+    }
+
+    body[data-mode="list"] .study-nav {
+      display: none;
+    }
+
+    body[data-mode="list"] .cards-list {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .group-heading {
+      margin: 22px 0 10px;
+      padding: 10px 14px;
+      border-radius: 14px;
+      font-size: 1.05rem;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .group-heading.gljive {
+      background: var(--fungi-soft);
+      color: var(--fungi);
+    }
+    .group-heading.paraziti {
+      background: var(--parasite-soft);
+      color: var(--parasite);
+    }
+
+    /* Flashcard Component (Template per Question) */
+    .flashcard {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+      cursor: pointer;
+      user-select: none;
+      transition: transform 0.16s ease, border-color 0.16s ease;
+      position: relative;
+    }
+
+    .flashcard.hidden-by-filter {
+      display: none !important;
+    }
+
+    .flashcard:active {
+      transform: scale(0.992);
+    }
+
+    .flashcard.is-flipped {
+      border-color: var(--primary);
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 14px 18px 0;
+      flex-wrap: wrap;
+    }
+
+    .badges {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      font-size: 0.74rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 4px 9px;
+      border-radius: 8px;
+    }
+
+    .badge-gljive {
+      background: var(--fungi-soft);
+      color: var(--fungi);
+    }
+
+    .badge-paraziti {
+      background: var(--parasite-soft);
+      color: var(--parasite);
+    }
+
+    .badge-sub {
+      background: var(--primary-soft);
+      color: var(--primary);
+      text-transform: none;
+      font-weight: 600;
+    }
+
+    .card-num {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--text-muted);
+    }
+
+    .card-face {
+      padding: 18px 20px 20px;
+    }
+
+    .face-label {
+      font-size: 0.73rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .question-text {
+      font-size: 1.12rem;
+      font-weight: 700;
+      color: var(--text);
+      margin: 0;
+      word-break: break-word;
+    }
+
+    body[data-mode="study"] .question-text {
+      font-size: 1.22rem;
+      line-height: 1.5;
+      padding: 12px 0;
+    }
+
+    .options-list {
+      margin: 12px 0 0;
+      padding-left: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .options-list li {
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-size: 0.96rem;
+      font-weight: 500;
+    }
+
+    .card-answer {
+      display: none;
+      background: var(--surface-back);
+      border-top: 1px dashed var(--border);
+      padding: 18px 20px;
+      animation: fadeIn 0.18s ease;
+    }
+
+    .flashcard.is-flipped .card-answer {
+      display: block;
+    }
+
+    .answer-text {
+      font-size: 1.04rem;
+      color: var(--text);
+      margin: 0;
+    }
+
+    .answer-text ul {
+      margin: 8px 0 0;
+      padding-left: 20px;
+    }
+
+    .answer-text li {
+      margin-bottom: 5px;
+    }
+
+    .source-tag {
+      margin-top: 10px;
+      font-size: 0.74rem;
+      color: var(--text-muted);
+    }
+
+    .tap-hint {
+      padding: 0 20px 14px;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .flashcard.is-flipped .tap-hint-text::after {
+      content: "Dodirni da sakriješ odgovor";
+    }
+    .flashcard:not(.is-flipped) .tap-hint-text::after {
+      content: "Dodirni karticu za odgovor";
+    }
+
+    .mark-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 14px;
+    }
+
+    .mark-btn {
+      flex: 1;
+      padding: 10px 12px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 0.86rem;
+      font-weight: 700;
+      cursor: pointer;
+      min-height: 42px;
+    }
+
+    .mark-btn.known.selected {
+      background: var(--success);
+      color: #fff;
+      border-color: var(--success);
+    }
+
+    .mark-btn.review.selected {
+      background: var(--warn);
+      color: #fff;
+      border-color: var(--warn);
+    }
+
+    /* Study Mode Bottom Controls */
+    .study-nav {
+      margin-top: 16px;
+      display: grid;
+      grid-template-columns: 1fr 1.2fr 1fr;
+      gap: 10px;
+    }
+
+    .nav-btn {
+      min-height: 52px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 0.96rem;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: var(--shadow);
+    }
+
+    .nav-btn.primary {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+
+    .nav-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .empty-state {
+      display: none;
+      text-align: center;
+      padding: 40px 20px;
+      color: var(--text-muted);
+      background: var(--surface);
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(-4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @media (min-width: 640px) {
+      .brand-title { font-size: 1.3rem; }
+      .question-text { font-size: 1.16rem; }
+      body[data-mode="study"] .question-text { font-size: 1.35rem; }
+    }
+  </style>
+</head>
+<body data-mode="study">
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-row">
+        <div>
+          <h1 class="brand-title">{{HEADER_TITLE}}</h1>
+          <div class="brand-sub" id="statsLabel">Gljive i paraziti • Flashcards</div>
+        </div>
+        <div class="top-actions">
+          <button class="icon-btn" id="modeToggleBtn" type="button" title="Promijeni prikaz">
+            <span id="modeToggleText">Lista</span>
+          </button>
+          <button class="icon-btn" id="shuffleBtn" type="button" title="Izmiješaj kartice">
+            🔀
+          </button>
+          <button class="icon-btn" id="themeBtn" type="button" title="Tamna/Svijetla tema">
+            🌙
+          </button>
+        </div>
+      </div>
+
+      <div class="controls-row">
+        <div class="chips" id="groupChips">
+          <button class="chip active" data-filter="sve" type="button">Sve ({{TOTAL_COUNT}})</button>
+          <button class="chip" data-filter="gljive" type="button">🍄 Gljive ({{FUNGI_COUNT}})</button>
+          <button class="chip" data-filter="paraziti" type="button">🔬 Paraziti ({{PARASITES_COUNT}})</button>
+          <button class="chip" data-filter="ponovi" type="button" id="reviewChip">📌 Za ponoviti (0)</button>
+        </div>
+        <div class="search-row">
+          <input
+            type="search"
+            id="searchInput"
+            class="search-input"
+            placeholder="Pretraži pitanja, uzročnike, pojmove..."
+            autocomplete="off"
+          />
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="subchips" id="subChips"></div>
+
+    <div class="progress-wrap">
+      <span id="positionLabel">Kartica 1 / {{TOTAL_COUNT}}</span>
+      <div class="progress-bar">
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+      <span id="knownCountLabel">Naučeno: 0</span>
+    </div>
+
+    <div id="emptyState" class="empty-state">
+      <h3>Nema pronađenih kartica</h3>
+      <p>Promijenite filter ili tekst pretrage.</p>
+    </div>
+
+    <!--
+      TEMPLATE ZA POJEDINAČNI FLASHCARD:
+      <article class="flashcard" data-id="{{ID}}" data-group="{{GROUP_SLUG}}" data-sub="{{SUBGROUP}}">
+        <div class="card-header">
+          <div class="badges">
+            <span class="badge badge-{{GROUP_SLUG}}">{{GROUP_LABEL}}</span>
+            <span class="badge badge-sub">{{SUBGROUP}}</span>
+          </div>
+          <span class="card-num">#{{NUM}}</span>
+        </div>
+        <div class="card-face">
+          <div class="face-label">Pitanje</div>
+          <p class="question-text">{{QUESTION}}</p>
+          {{OPTIONS_HTML}}
+        </div>
+        <div class="tap-hint">
+          <span class="tap-hint-text"></span>
+        </div>
+        <div class="card-answer">
+          <div class="face-label">Odgovor</div>
+          <div class="answer-text">{{ANSWER_HTML}}</div>
+          <div class="source-tag">Izvor: {{SOURCE}}</div>
+          <div class="mark-row">
+            <button type="button" class="mark-btn known" data-mark="known">✅ Znam</button>
+            <button type="button" class="mark-btn review" data-mark="review">📌 Ponovi</button>
+          </div>
+        </div>
+      </article>
+    -->
+
+    <section class="cards-list" id="cardsContainer">
+      {{FLASHCARDS_HTML}}
+    </section>
+
+    <nav class="study-nav" id="studyNav">
+      <button type="button" class="nav-btn" id="prevBtn">← Prethodna</button>
+      <button type="button" class="nav-btn primary" id="flipBtn">Okreni</button>
+      <button type="button" class="nav-btn" id="nextBtn">Sljedeća →</button>
+    </nav>
+  </main>
+
+  <script>
+    (function () {
+      const STORAGE_KEY = "mikrobi_flashcards_progress_v1";
+      const THEME_KEY = "mikrobi_flashcards_theme";
+      let progress = {};
+      try {
+        progress = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+      } catch (e) {
+        progress = {};
+      }
+
+      const savedTheme = localStorage.getItem(THEME_KEY);
+      if (savedTheme === "dark" || savedTheme === "light") {
+        document.documentElement.setAttribute("data-theme", savedTheme);
+      }
+
+      const allCards = Array.from(document.querySelectorAll(".flashcard"));
+      let activeGroup = "sve";
+      let activeSub = "sve";
+      let searchQuery = "";
+      let currentIndex = 0;
+      let visibleCards = [...allCards];
+
+      const cardsContainer = document.getElementById("cardsContainer");
+      const emptyState = document.getElementById("emptyState");
+      const positionLabel = document.getElementById("positionLabel");
+      const progressFill = document.getElementById("progressFill");
+      const knownCountLabel = document.getElementById("knownCountLabel");
+      const reviewChip = document.getElementById("reviewChip");
+      const subChipsContainer = document.getElementById("subChips");
+      const prevBtn = document.getElementById("prevBtn");
+      const nextBtn = document.getElementById("nextBtn");
+      const flipBtn = document.getElementById("flipBtn");
+      const modeToggleBtn = document.getElementById("modeToggleBtn");
+      const modeToggleText = document.getElementById("modeToggleText");
+      const shuffleBtn = document.getElementById("shuffleBtn");
+      const themeBtn = document.getElementById("themeBtn");
+      const searchInput = document.getElementById("searchInput");
+
+      function saveProgress() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
+        } catch (e) {}
+        updateCounts();
+      }
+
+      function syncCardMarks(card) {
+        const id = card.dataset.id;
+        const st = progress[id];
+        const knownBtn = card.querySelector('.mark-btn[data-mark="known"]');
+        const reviewBtn = card.querySelector('.mark-btn[data-mark="review"]');
+        if (knownBtn) knownBtn.classList.toggle("selected", st === "known");
+        if (reviewBtn) reviewBtn.classList.toggle("selected", st === "review");
+      }
+
+      allCards.forEach((card) => {
+        syncCardMarks(card);
+
+        card.addEventListener("click", (e) => {
+          const markBtn = e.target.closest(".mark-btn");
+          if (markBtn) {
+            e.stopPropagation();
+            const id = card.dataset.id;
+            const mark = markBtn.dataset.mark;
+            progress[id] = progress[id] === mark ? null : mark;
+            syncCardMarks(card);
+            saveProgress();
+            if (activeGroup === "ponovi" && progress[id] !== "review") {
+              applyFilters();
+            }
+            return;
+          }
+          card.classList.toggle("is-flipped");
+        });
+      });
+
+      function buildSubChips() {
+        const subs = new Set();
+        allCards.forEach((c) => {
+          if (activeGroup === "sve" || activeGroup === "ponovi" || c.dataset.group === activeGroup) {
+            if (c.dataset.sub) subs.add(c.dataset.sub);
+          }
+        });
+        subChipsContainer.innerHTML = "";
+        if (subs.size <= 1) return;
+
+        const allBtn = document.createElement("button");
+        allBtn.type = "button";
+        allBtn.className = "subchip" + (activeSub === "sve" ? " active" : "");
+        allBtn.textContent = "Sve podgrupe";
+        allBtn.addEventListener("click", () => {
+          activeSub = "sve";
+          buildSubChips();
+          applyFilters();
+        });
+        subChipsContainer.appendChild(allBtn);
+
+        Array.from(subs).forEach((sub) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "subchip" + (activeSub === sub ? " active" : "");
+          btn.textContent = sub;
+          btn.addEventListener("click", () => {
+            activeSub = sub;
+            buildSubChips();
+            applyFilters();
+          });
+          subChipsContainer.appendChild(btn);
+        });
+      }
+
+      function updateCounts() {
+        let known = 0;
+        let review = 0;
+        allCards.forEach((c) => {
+          const st = progress[c.dataset.id];
+          if (st === "known") known++;
+          if (st === "review") review++;
+        });
+        knownCountLabel.textContent = "Naučeno: " + known + " / " + allCards.length;
+        reviewChip.textContent = "📌 Za ponoviti (" + review + ")";
+      }
+
+      function applyFilters() {
+        const q = searchQuery.trim().toLowerCase();
+        visibleCards = allCards.filter((card) => {
+          const g = card.dataset.group;
+          const sub = card.dataset.sub || "";
+          const id = card.dataset.id;
+
+          if (activeGroup === "gljive" && g !== "gljive") return false;
+          if (activeGroup === "paraziti" && g !== "paraziti") return false;
+          if (activeGroup === "ponovi" && progress[id] !== "review") return false;
+          if (activeSub !== "sve" && sub !== activeSub) return false;
+
+          if (q) {
+            const text = card.textContent.toLowerCase();
+            if (!text.includes(q)) return false;
+          }
+          return true;
+        });
+
+        allCards.forEach((c) => {
+          c.classList.toggle("hidden-by-filter", !visibleCards.includes(c));
+          c.classList.remove("current-study-card");
+        });
+
+        document.querySelectorAll(".group-heading").forEach((h) => {
+          const g = h.dataset.headingGroup;
+          const hasAny = visibleCards.some((c) => c.dataset.group === g);
+          h.style.display = document.body.dataset.mode === "list" && hasAny ? "flex" : "none";
+        });
+
+        if (currentIndex >= visibleCards.length) {
+          currentIndex = 0;
+        }
+        renderStudyState();
+      }
+
+      function renderStudyState() {
+        const total = visibleCards.length;
+        emptyState.style.display = total === 0 ? "block" : "none";
+
+        allCards.forEach((c) => c.classList.remove("current-study-card"));
+
+        if (total === 0) {
+          positionLabel.textContent = "0 kartica";
+          progressFill.style.width = "0%";
+          prevBtn.disabled = true;
+          nextBtn.disabled = true;
+          flipBtn.disabled = true;
+          return;
+        }
+
+        const mode = document.body.dataset.mode;
+        if (mode === "study") {
+          const current = visibleCards[currentIndex];
+          current.classList.add("current-study-card");
+          positionLabel.textContent = "Kartica " + (currentIndex + 1) + " / " + total;
+          progressFill.style.width = (((currentIndex + 1) / total) * 100).toFixed(1) + "%";
+          prevBtn.disabled = currentIndex === 0;
+          nextBtn.disabled = currentIndex === total - 1;
+          flipBtn.disabled = false;
+        } else {
+          positionLabel.textContent = "Prikazano " + total + " kartica";
+          progressFill.style.width = "100%";
+        }
+      }
+
+      document.getElementById("groupChips").addEventListener("click", (e) => {
+        const btn = e.target.closest(".chip");
+        if (!btn) return;
+        document.querySelectorAll("#groupChips .chip").forEach((c) => c.classList.remove("active"));
+        btn.classList.add("active");
+        activeGroup = btn.dataset.filter;
+        activeSub = "sve";
+        currentIndex = 0;
+        buildSubChips();
+        applyFilters();
+      });
+
+      searchInput.addEventListener("input", (e) => {
+        searchQuery = e.target.value;
+        currentIndex = 0;
+        applyFilters();
+      });
+
+      prevBtn.addEventListener("click", () => {
+        if (currentIndex > 0) {
+          visibleCards[currentIndex].classList.remove("is-flipped");
+          currentIndex--;
+          renderStudyState();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+      });
+
+      nextBtn.addEventListener("click", () => {
+        if (currentIndex < visibleCards.length - 1) {
+          visibleCards[currentIndex].classList.remove("is-flipped");
+          currentIndex++;
+          renderStudyState();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+      });
+
+      flipBtn.addEventListener("click", () => {
+        if (visibleCards[currentIndex]) {
+          visibleCards[currentIndex].classList.toggle("is-flipped");
+        }
+      });
+
+      modeToggleBtn.addEventListener("click", () => {
+        const nextMode = document.body.dataset.mode === "study" ? "list" : "study";
+        document.body.dataset.mode = nextMode;
+        modeToggleText.textContent = nextMode === "study" ? "Lista" : "1-po-1";
+        modeToggleBtn.classList.toggle("active", nextMode === "list");
+        applyFilters();
+      });
+
+      shuffleBtn.addEventListener("click", () => {
+        for (let i = visibleCards.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [visibleCards[i], visibleCards[j]] = [visibleCards[j], visibleCards[i]];
+        }
+        visibleCards.forEach((c) => cardsContainer.appendChild(c));
+        if (document.body.dataset.mode === "list") {
+          document.querySelectorAll(".group-heading").forEach((h) => (h.style.display = "none"));
+        }
+        currentIndex = 0;
+        renderStudyState();
+      });
+
+      themeBtn.addEventListener("click", () => {
+        const cur = document.documentElement.getAttribute("data-theme") || "light";
+        const next = cur === "dark" ? "light" : "dark";
+        document.documentElement.setAttribute("data-theme", next);
+        themeBtn.textContent = next === "dark" ? "☀️" : "🌙";
+        try {
+          localStorage.setItem(THEME_KEY, next);
+        } catch (e) {}
+      });
+
+      // Touch swipe left/right in Study Mode
+      let touchStartX = 0;
+      let touchStartY = 0;
+      cardsContainer.addEventListener("touchstart", (e) => {
+        if (document.body.dataset.mode !== "study") return;
+        touchStartX = e.changedTouches[0].screenX;
+        touchStartY = e.changedTouches[0].screenY;
+      }, { passive: true });
+
+      cardsContainer.addEventListener("touchend", (e) => {
+        if (document.body.dataset.mode !== "study") return;
+        const dx = e.changedTouches[0].screenX - touchStartX;
+        const dy = e.changedTouches[0].screenY - touchStartY;
+        if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.6) {
+          if (dx < 0 && currentIndex < visibleCards.length - 1) {
+            nextBtn.click();
+          } else if (dx > 0 && currentIndex > 0) {
+            prevBtn.click();
+          }
+        }
+      }, { passive: true });
+
+      // Keyboard shortcuts for laptop/desktop
+      document.addEventListener("keydown", (e) => {
+        if (document.activeElement === searchInput) return;
+        if (document.body.dataset.mode !== "study") return;
+        if (e.key === "ArrowRight") nextBtn.click();
+        if (e.key === "ArrowLeft") prevBtn.click();
+        if (e.key === " " || e.key === "Enter") {
+          e.preventDefault();
+          flipBtn.click();
+        }
+      });
+
+      themeBtn.textContent =
+        document.documentElement.getAttribute("data-theme") === "dark" ? "☀️" : "🌙";
+      updateCounts();
+      buildSubChips();
+      applyFilters();
+    })();
+  </script>
+</body>
+</html>
