@@ -1491,7 +1491,7 @@
           <div class="img-picker-row">
             <label class="icon-btn small" style="margin:0">
               📷 <span id="qImgBtnLabel">${questionImage ? "Change Picture" : "Add Picture"}</span>
-              <input type="file" id="qImgInput" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+              <input type="file" id="qImgInput" accept="image/*" hidden />
             </label>
             <button type="button" class="icon-btn small danger" id="qImgRemove" ${questionImage ? "" : "hidden"}>✕ Remove</button>
             <span class="form-hint" style="margin:0">Tip: focus here &amp; paste (Ctrl+V)</span>
@@ -1512,7 +1512,7 @@
           <div class="img-picker-row">
             <label class="icon-btn small" style="margin:0">
               📷 <span id="aImgBtnLabel">${answerImage ? "Change Picture" : "Add Picture"}</span>
-              <input type="file" id="aImgInput" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+              <input type="file" id="aImgInput" accept="image/*" hidden />
             </label>
             <button type="button" class="icon-btn small danger" id="aImgRemove" ${answerImage ? "" : "hidden"}>✕ Remove</button>
             <span class="form-hint" style="margin:0">Tip: focus here &amp; paste (Ctrl+V)</span>
