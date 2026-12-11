@@ -4,22 +4,22 @@
   const THEME_KEY = "flashcards_app_theme";
   const COLORS = [
     { key: "primary", label: "Indigo" },
-    { key: "fungi", label: "Purple" },
-    { key: "parasite", label: "Teal" },
-    { key: "warn", label: "Amber" },
-    { key: "rose", label: "Rose" },
-    { key: "cyan", label: "Cyan" },
+    { key: "fungi", label: "Ljubičasta" },
+    { key: "parasite", label: "Zelena" },
+    { key: "warn", label: "Narandžasta" },
+    { key: "rose", label: "Crvena" },
+    { key: "cyan", label: "Tirkizna" },
   ];
   const SUBTOPIC_PALETTE = ["primary", "fungi", "parasite", "warn", "cyan", "rose"];
 
   const state = {
     user: null,
     allowRegistration: true,
+    pendingPath: null,
     view: "loading", // auth | dashboard | subject | group
     dashboard: null,
     subject: null,
     group: null,
-    // Group study view state
     study: {
       mode: "study", // study | list
       statusFilter: "all", // all | review | known | unmarked
@@ -27,7 +27,7 @@
       search: "",
       currentIndex: 0,
       flippedIds: new Set(),
-      shuffledOrder: null, // array of card IDs or null
+      shuffledOrder: null,
     },
   };
 
@@ -38,7 +38,7 @@
   const modalCloseBtn = document.getElementById("modalCloseBtn");
   const toastRoot = document.getElementById("toastRoot");
 
-  // --- Theme ---
+  // --- Tema ---
   function initTheme() {
     const saved = localStorage.getItem(THEME_KEY);
     if (saved === "dark" || saved === "light") {
@@ -65,7 +65,7 @@
     return currentTheme() === "dark" ? "☀️" : "🌙";
   }
 
-  // --- Utilities ---
+  // --- Pomoćne funkcije ---
   function esc(str) {
     return String(str ?? "")
       .replace(/&/g, "&amp;")
@@ -73,6 +73,16 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
+  }
+
+  function bsPlural(n, one, few, many) {
+    const abs = Math.abs(Number(n) || 0);
+    const mod100 = abs % 100;
+    const mod10 = abs % 10;
+    if (mod100 >= 11 && mod100 <= 19) return `${n} ${many}`;
+    if (mod10 === 1) return `${n} ${one}`;
+    if (mod10 >= 2 && mod10 <= 4) return `${n} ${few}`;
+    return `${n} ${many}`;
   }
 
   function pct(known, total) {
@@ -116,9 +126,22 @@
     el.className = "toast" + (isError ? " error" : "");
     el.textContent = message;
     toastRoot.appendChild(el);
-    setTimeout(() => {
-      el.remove();
-    }, 3000);
+    setTimeout(() => el.remove(), 3000);
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("Link je kopiran!");
+    } catch (_) {
+      const inp = document.createElement("input");
+      inp.value = text;
+      document.body.appendChild(inp);
+      inp.select();
+      document.execCommand("copy");
+      inp.remove();
+      toast("Link je kopiran!");
+    }
   }
 
   // --- Modal ---
@@ -130,7 +153,7 @@
     modalRoot.hidden = false;
     if (modalCleanup) modalCleanup();
     modalCleanup = typeof onMount === "function" ? onMount(modalBody) || null : null;
-    const firstInput = modalBody.querySelector("input, textarea, select");
+    const firstInput = modalBody.querySelector("input:not([type=checkbox]):not([type=file]), textarea, select");
     if (firstInput) setTimeout(() => firstInput.focus(), 20);
   }
 
@@ -154,7 +177,7 @@
       `
       <p style="margin:0 0 16px;color:var(--text-muted)">${esc(message)}</p>
       <div class="form-actions">
-        <button type="button" class="icon-btn" id="cancelConfirmBtn">Cancel</button>
+        <button type="button" class="icon-btn" id="cancelConfirmBtn">Otkaži</button>
         <button type="button" class="icon-btn danger" id="okConfirmBtn">${esc(confirmLabel)}</button>
       </div>
       `,
@@ -166,7 +189,7 @@
             await onConfirm();
             closeModal();
           } catch (err) {
-            toast(err.message || "Action failed", true);
+            toast(err.message || "Radnja nije uspjela", true);
             e.target.disabled = false;
           }
         });
@@ -174,7 +197,7 @@
     );
   }
 
-  // --- Image Upload (client-side resize for lightweight VPS storage) ---
+  // --- Upload slika (automatska kompresija na klijentu) ---
   async function compressImageIfNeeded(file) {
     if (file.type === "image/gif" || file.size <= 350 * 1024) {
       return file;
@@ -200,9 +223,7 @@
         ctx.drawImage(img, 0, 0, width, height);
         const outType = file.type === "image/png" ? "image/png" : "image/jpeg";
         canvas.toBlob(
-          (blob) => {
-            resolve(blob && blob.size < file.size ? blob : file);
-          },
+          (blob) => resolve(blob && blob.size < file.size ? blob : file),
           outType,
           0.85
         );
@@ -217,11 +238,11 @@
 
   async function uploadImageFile(file) {
     if (!file || !file.type.startsWith("image/")) {
-      throw new Error("Please select a PNG, JPEG, WebP, or GIF image");
+      throw new Error("Odaberi PNG, JPEG, WebP ili GIF sliku");
     }
     const prepared = await compressImageIfNeeded(file);
     if (prepared.size > 5 * 1024 * 1024) {
-      throw new Error("Image is too large (max 5 MB)");
+      throw new Error("Slika je prevelika (maks. 5 MB)");
     }
     const res = await fetch("/api/uploads", {
       method: "POST",
@@ -237,16 +258,16 @@
       data = await res.json();
     } catch (_) {}
     if (!res.ok) {
-      throw new Error(data.error || `Upload failed (${res.status})`);
+      throw new Error(data.error || `Greška pri učitavanju slike (${res.status})`);
     }
     return data.url;
   }
 
   function openImageLightbox(url, label) {
-    openModal(label || "Image", `<img class="lightbox-img" src="${esc(url)}" alt="${esc(label || "Flashcard image")}" />`);
+    openModal(label || "Slika", `<img class="lightbox-img" src="${esc(url)}" alt="${esc(label || "Slika kartice")}" />`);
   }
 
-  // --- API Client ---
+  // --- API klijent ---
   async function api(url, options = {}) {
     const headers = Object.assign({ "X-Requested-With": "fetch" }, options.headers || {});
     if (options.body && typeof options.body !== "string") {
@@ -265,21 +286,21 @@
     if (!res.ok) {
       if (res.status === 401 && !url.startsWith("/api/auth/")) {
         state.user = null;
+        if (window.location.pathname !== "/login") {
+          state.pendingPath = window.location.pathname;
+        }
         navigate("/login", true);
       }
-      throw new Error(data.error || `Request failed (${res.status})`);
+      throw new Error(data.error || `Zahtjev nije uspio (${res.status})`);
     }
     return data;
   }
 
-  // --- Router ---
+  // --- Ruter ---
   function navigate(path, replace = false) {
     if (window.location.pathname !== path) {
-      if (replace) {
-        history.replaceState(null, "", path);
-      } else {
-        history.pushState(null, "", path);
-      }
+      if (replace) history.replaceState(null, "", path);
+      else history.pushState(null, "", path);
     }
     route();
   }
@@ -291,6 +312,9 @@
     const path = window.location.pathname;
 
     if (!state.user) {
+      if (path !== "/" && path !== "/login") {
+        state.pendingPath = path;
+      }
       state.view = "auth";
       renderAuth("login");
       return;
@@ -316,34 +340,32 @@
   }
 
   document.addEventListener("click", (e) => {
-    if (!e.target.closest(".menu-wrap")) {
-      closeAllMenus();
-    }
+    if (!e.target.closest(".menu-wrap")) closeAllMenus();
   });
 
-  // --- Auth View ---
+  // --- Prijava / Registracija ---
   function renderAuth(tab = "login") {
-    document.title = "Sign In • Flashcards";
+    document.title = "Prijava • Kartice";
     const showReg = state.allowRegistration;
     const activeTab = showReg ? tab : "login";
 
     appRoot.innerHTML = `
       <div class="auth-page">
-        <button type="button" class="icon-btn icon-only auth-theme-btn" data-theme-toggle title="Toggle theme">${themeIcon()}</button>
+        <button type="button" class="icon-btn icon-only auth-theme-btn" data-theme-toggle title="Promijeni temu">${themeIcon()}</button>
         <div class="auth-card">
           <div class="auth-logo">
             <div class="auth-logo-mark">🗂️</div>
             <div>
-              <h1 class="brand-title">Flashcards</h1>
+              <h1 class="brand-title">Kartice za učenje</h1>
             </div>
           </div>
-          <p class="auth-subtitle">Organize subjects, exam groups, and subtopic flashcards.</p>
+          <p class="auth-subtitle">Organizuj predmete, ispitne grupe i kartice po podtemama.</p>
 
           ${
             showReg
               ? `<div class="auth-tabs">
-                  <button type="button" class="auth-tab ${activeTab === "login" ? "active" : ""}" data-tab="login">Sign In</button>
-                  <button type="button" class="auth-tab ${activeTab === "register" ? "active" : ""}" data-tab="register">Create Account</button>
+                  <button type="button" class="auth-tab ${activeTab === "login" ? "active" : ""}" data-tab="login">Prijava</button>
+                  <button type="button" class="auth-tab ${activeTab === "register" ? "active" : ""}" data-tab="register">Novi račun</button>
                 </div>`
               : ""
           }
@@ -352,16 +374,16 @@
 
           <form id="authForm">
             <div class="form-group">
-              <label class="form-label" for="authUser">Username</label>
-              <input id="authUser" class="form-input" name="username" autocomplete="username" required minlength="3" maxlength="32" placeholder="e.g. amra" />
+              <label class="form-label" for="authUser">Korisničko ime</label>
+              <input id="authUser" class="form-input" name="username" autocomplete="username" required minlength="3" maxlength="32" placeholder="npr. amra" />
             </div>
             <div class="form-group">
-              <label class="form-label" for="authPass">Password</label>
+              <label class="form-label" for="authPass">Lozinka</label>
               <input id="authPass" class="form-input" type="password" name="password" autocomplete="${activeTab === "login" ? "current-password" : "new-password"}" required minlength="6" placeholder="••••••••" />
-              ${activeTab === "register" ? '<div class="form-hint">Minimum 6 characters.</div>' : ""}
+              ${activeTab === "register" ? '<div class="form-hint">Minimalno 6 karaktera.</div>' : ""}
             </div>
             <button type="submit" class="icon-btn primary btn-full" id="authSubmitBtn">
-              ${activeTab === "login" ? "Sign In" : "Create Account"}
+              ${activeTab === "login" ? "Prijavi se" : "Kreiraj račun"}
             </button>
           </form>
         </div>
@@ -387,8 +409,10 @@
         const endpoint = activeTab === "register" ? "/api/auth/register" : "/api/auth/login";
         const res = await api(endpoint, { method: "POST", body: { username, password } });
         state.user = res.user;
-        toast(activeTab === "register" ? "Account created!" : `Welcome back, ${res.user.username}`);
-        navigate("/", true);
+        toast(activeTab === "register" ? "Račun je kreiran!" : `Dobrodošli, ${res.user.username}`);
+        const target = state.pendingPath || "/";
+        state.pendingPath = null;
+        navigate(target, true);
       } catch (err) {
         errEl.textContent = err.message;
         errEl.hidden = false;
@@ -397,7 +421,7 @@
     });
   }
 
-  // --- Shared Topbar Account Menu ---
+  // --- Korisnički meni ---
   function bindAccountMenu() {
     const btn = document.getElementById("accountMenuBtn");
     const menu = document.getElementById("accountMenu");
@@ -422,21 +446,21 @@
 
   function openChangePasswordModal() {
     openModal(
-      "Change Password",
+      "Promjena lozinke",
       `
       <div id="pwErr" class="form-error" hidden></div>
       <form id="pwForm">
         <div class="form-group">
-          <label class="form-label">Current Password</label>
+          <label class="form-label">Trenutna lozinka</label>
           <input class="form-input" type="password" name="current_password" required />
         </div>
         <div class="form-group">
-          <label class="form-label">New Password</label>
+          <label class="form-label">Nova lozinka</label>
           <input class="form-input" type="password" name="new_password" required minlength="6" />
         </div>
         <div class="form-actions">
-          <button type="button" class="icon-btn" id="pwCancel">Cancel</button>
-          <button type="submit" class="icon-btn primary">Update Password</button>
+          <button type="button" class="icon-btn" id="pwCancel">Otkaži</button>
+          <button type="submit" class="icon-btn primary">Sačuvaj lozinku</button>
         </div>
       </form>
       `,
@@ -454,7 +478,7 @@
                 new_password: e.target.new_password.value,
               },
             });
-            toast("Password updated");
+            toast("Lozinka je promijenjena");
             closeModal();
           } catch (ex) {
             err.textContent = ex.message;
@@ -465,10 +489,77 @@
     );
   }
 
-  // --- Dashboard View ---
+  // --- Dijeljenje (Javno / Privatno) Modal ---
+  function openShareModal(kind, item, onChanged) {
+    const isSubject = kind === "subject";
+    const shareUrl = `${window.location.origin}/${isSubject ? "subjects" : "groups"}/${item.id}`;
+    let isPublic = Boolean(item.is_public);
+
+    openModal(
+      `Dijeljenje — ${item.name}`,
+      `
+      <p style="margin:0 0 12px;color:var(--text-muted);font-size:.9rem">
+        ${
+          isSubject
+            ? "Kada je predmet javan, svi prijavljeni korisnici mogu učiti njegove grupe sa vlastitim napretkom ili ga kopirati sebi."
+            : "Kada je grupa javna, svi prijavljeni korisnici mogu učiti njene kartice sa vlastitim napretkom ili je kopirati sebi."
+        }
+      </p>
+      <label class="toggle-row">
+        <div>
+          <strong style="display:block;font-size:.95rem" id="shareStateTitle">${isPublic ? "🌐 Javno (podijeljeno)" : "🔒 Privatno (samo za tebe)"}</strong>
+          <span class="form-hint" style="margin:0">Vidljivo drugim korisnicima u sekciji Podijeljeni špilovi</span>
+        </div>
+        <input type="checkbox" id="sharePublicToggle" ${isPublic ? "checked" : ""} />
+      </label>
+
+      <div id="shareLinkWrap" ${isPublic ? "" : "hidden"}>
+        <div class="form-hint" style="margin-top:12px">Direktni link za dijeljenje:</div>
+        <div class="share-link-box">
+          <input class="form-input" id="shareLinkInput" readonly value="${esc(shareUrl)}" />
+          <button type="button" class="icon-btn primary" id="copyShareLinkBtn">Kopiraj</button>
+        </div>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" class="icon-btn" id="shareCloseBtn">Zatvori</button>
+      </div>
+      `,
+      (body) => {
+        const toggle = body.querySelector("#sharePublicToggle");
+        const titleEl = body.querySelector("#shareStateTitle");
+        const linkWrap = body.querySelector("#shareLinkWrap");
+
+        toggle.addEventListener("change", async () => {
+          const next = toggle.checked;
+          toggle.disabled = true;
+          try {
+            const url = isSubject ? `/api/subjects/${item.id}/visibility` : `/api/groups/${item.id}/visibility`;
+            await api(url, { method: "PATCH", body: { is_public: next } });
+            isPublic = next;
+            item.is_public = next;
+            titleEl.textContent = next ? "🌐 Javno (podijeljeno)" : "🔒 Privatno (samo za tebe)";
+            linkWrap.hidden = !next;
+            toast(next ? "Sada je javno i podijeljeno!" : "Postavljeno kao privatno");
+            if (onChanged) await onChanged();
+          } catch (ex) {
+            toggle.checked = !next;
+            toast(ex.message, true);
+          } finally {
+            toggle.disabled = false;
+          }
+        });
+
+        body.querySelector("#copyShareLinkBtn").addEventListener("click", () => copyText(shareUrl));
+        body.querySelector("#shareCloseBtn").addEventListener("click", closeModal);
+      }
+    );
+  }
+
+  // --- Kontrolna ploča (Dashboard) ---
   async function loadDashboardView() {
     state.view = "dashboard";
-    document.title = "Dashboard • Flashcards";
+    document.title = "Pregled • Kartice";
     try {
       state.dashboard = await api("/api/dashboard");
       renderDashboard();
@@ -478,7 +569,7 @@
   }
 
   function renderDashboard() {
-    const { stats, subjects, recent_groups: recent } = state.dashboard;
+    const { stats, subjects, recent_groups: recent, shared_subjects: shared = [] } = state.dashboard;
     const mastery = pct(stats.known_cards, stats.total_cards);
 
     appRoot.innerHTML = `
@@ -487,19 +578,19 @@
           <div class="brand-row">
             <div class="brand-left">
               <div class="brand-text">
-                <h1 class="brand-title">Flashcards</h1>
-                <div class="brand-sub">Signed in as ${esc(state.user.username)}</div>
+                <h1 class="brand-title">Kartice za učenje</h1>
+                <div class="brand-sub">Prijavljen/a kao ${esc(state.user.username)}</div>
               </div>
             </div>
             <div class="top-actions">
-              <button type="button" class="icon-btn primary" id="newSubjectTopBtn">+ Subject</button>
-              <button type="button" class="icon-btn icon-only" data-theme-toggle title="Toggle theme">${themeIcon()}</button>
+              <button type="button" class="icon-btn primary" id="newSubjectTopBtn">+ Predmet</button>
+              <button type="button" class="icon-btn icon-only" data-theme-toggle title="Promijeni temu">${themeIcon()}</button>
               <div class="menu-wrap">
-                <button type="button" class="icon-btn icon-only" id="accountMenuBtn" title="Account">👤</button>
+                <button type="button" class="icon-btn icon-only" id="accountMenuBtn" title="Račun">👤</button>
                 <div class="dropdown-menu" id="accountMenu" hidden>
-                  <button type="button" class="dropdown-item" id="changePwBtn">🔑 Change Password</button>
+                  <button type="button" class="dropdown-item" id="changePwBtn">🔑 Promijeni lozinku</button>
                   <div class="dropdown-sep"></div>
-                  <button type="button" class="dropdown-item danger" id="logoutBtn">🚪 Sign Out</button>
+                  <button type="button" class="dropdown-item danger" id="logoutBtn">🚪 Odjavi se</button>
                 </div>
               </div>
             </div>
@@ -510,24 +601,24 @@
       <main class="container">
         <section class="stats-grid">
           <div class="stat-card">
-            <div class="stat-label">Subjects</div>
+            <div class="stat-label">Predmeti</div>
             <div class="stat-value">${stats.total_subjects}</div>
-            <div class="stat-sub">${stats.total_groups} exam ${stats.total_groups === 1 ? "group" : "groups"}</div>
+            <div class="stat-sub">${bsPlural(stats.total_groups, "grupa", "grupe", "grupa")}</div>
           </div>
           <div class="stat-card">
-            <div class="stat-label">Flashcards</div>
+            <div class="stat-label">Kartice</div>
             <div class="stat-value">${stats.total_cards}</div>
-            <div class="stat-sub">Across all groups</div>
+            <div class="stat-sub">Ukupno u tvojim grupama</div>
           </div>
           <div class="stat-card success">
-            <div class="stat-label">Mastery</div>
+            <div class="stat-label">Naučeno</div>
             <div class="stat-value">${mastery}%</div>
-            <div class="stat-sub">${stats.known_cards} / ${stats.total_cards} known</div>
+            <div class="stat-sub">${stats.known_cards} / ${stats.total_cards} kartica</div>
           </div>
           <div class="stat-card warn">
-            <div class="stat-label">To Review</div>
+            <div class="stat-label">Za ponoviti</div>
             <div class="stat-value">${stats.review_cards}</div>
-            <div class="stat-sub">Marked for practice</div>
+            <div class="stat-sub">Označeno za vježbu</div>
           </div>
         </section>
 
@@ -535,7 +626,7 @@
           recent.length
             ? `
           <div class="section-header">
-            <h2 class="section-title">Continue Studying</h2>
+            <h2 class="section-title">Nastavi učiti</h2>
           </div>
           <section class="recent-grid">
             ${recent
@@ -546,7 +637,8 @@
                     <div class="recent-subject">${esc(g.subject_name)}</div>
                     <h3 class="recent-name">${esc(g.name)}</h3>
                     <div class="entity-meta">
-                      <span>${g.card_count} ${g.card_count === 1 ? "card" : "cards"}</span>
+                      <span>${bsPlural(g.card_count, "kartica", "kartice", "kartica")}</span>
+                      ${g.is_public ? `<span class="pill public">🌐 Javno</span>` : ""}
                       ${g.review_count ? `<span class="pill warn">📌 ${g.review_count}</span>` : ""}
                     </div>
                     <div class="mini-progress">
@@ -563,7 +655,7 @@
         }
 
         <div class="section-header">
-          <h2 class="section-title">Your Subjects</h2>
+          <h2 class="section-title">Moji predmeti</h2>
         </div>
 
         ${
@@ -573,6 +665,11 @@
             ${subjects
               .map((s) => {
                 const p = pct(s.known_count, s.card_count);
+                const sharedBadge = s.is_public
+                  ? `<span class="pill public">🌐 Javno</span>`
+                  : s.public_group_count > 0
+                  ? `<span class="pill public">🌐 ${bsPlural(s.public_group_count, "javna grupa", "javne grupe", "javnih grupa")}</span>`
+                  : "";
                 return `
                   <article class="entity-card accent-${esc(s.color)}" data-open-subject="${s.id}">
                     <div class="entity-top">
@@ -581,14 +678,16 @@
                         ${s.description ? `<p class="entity-desc">${esc(s.description)}</p>` : ""}
                       </div>
                       <div class="entity-actions">
-                        <button type="button" class="card-mini-btn" data-edit-subject="${s.id}" title="Edit subject">✏️</button>
-                        <button type="button" class="card-mini-btn danger" data-delete-subject="${s.id}" title="Delete subject">🗑️</button>
+                        <button type="button" class="card-mini-btn" data-share-subject="${s.id}" title="Dijeljenje">${s.is_public ? "🌐" : "🔗"}</button>
+                        <button type="button" class="card-mini-btn" data-edit-subject="${s.id}" title="Uredi predmet">✏️</button>
+                        <button type="button" class="card-mini-btn danger" data-delete-subject="${s.id}" title="Obriši predmet">🗑️</button>
                       </div>
                     </div>
                     <div class="entity-meta">
-                      <span class="pill accent">${s.group_count} ${s.group_count === 1 ? "group" : "groups"}</span>
-                      <span class="pill">${s.card_count} ${s.card_count === 1 ? "card" : "cards"}</span>
-                      ${s.review_count ? `<span class="pill warn">📌 ${s.review_count} review</span>` : ""}
+                      <span class="pill accent">${bsPlural(s.group_count, "grupa", "grupe", "grupa")}</span>
+                      <span class="pill">${bsPlural(s.card_count, "kartica", "kartice", "kartica")}</span>
+                      ${sharedBadge}
+                      ${s.review_count ? `<span class="pill warn">📌 ${s.review_count} za ponoviti</span>` : ""}
                     </div>
                     <div class="mini-progress">
                       <div class="progress-bar"><div class="progress-fill" style="width:${p}%"></div></div>
@@ -602,9 +701,54 @@
         `
             : `
           <div class="empty-state">
-            <h3>No subjects yet</h3>
-            <p>Create a subject (like Microbiology or Anatomy), then add exam groups and flashcards.</p>
-            <button type="button" class="icon-btn primary" id="emptyNewSubjectBtn">+ Create First Subject</button>
+            <h3>Još nema predmeta</h3>
+            <p>Kreiraj predmet (npr. Mikrobiologija ili Patologija), pa dodaj ispitne grupe i kartice.</p>
+            <button type="button" class="icon-btn primary" id="emptyNewSubjectBtn">+ Kreiraj prvi predmet</button>
+          </div>
+        `
+        }
+
+        <div class="section-header">
+          <h2 class="section-title">🌐 Podijeljeni špilovi drugih korisnika</h2>
+        </div>
+
+        ${
+          shared.length
+            ? `
+          <section class="cards-grid">
+            ${shared
+              .map((s) => {
+                const p = pct(s.known_count, s.card_count);
+                return `
+                  <article class="entity-card accent-${esc(s.color)}" data-open-subject="${s.id}">
+                    <div class="entity-top">
+                      <div>
+                        <h3 class="entity-title">${esc(s.name)}</h3>
+                        ${s.description ? `<p class="entity-desc">${esc(s.description)}</p>` : ""}
+                      </div>
+                      <div class="entity-actions">
+                        <button type="button" class="icon-btn small" data-clone-subject="${s.id}" title="Kopiraj ovaj predmet na svoj račun">📋 Kopiraj</button>
+                      </div>
+                    </div>
+                    <div class="entity-meta">
+                      <span class="pill public">od @${esc(s.owner_username)}</span>
+                      <span class="pill accent">${bsPlural(s.group_count, "grupa", "grupe", "grupa")}</span>
+                      <span class="pill">${bsPlural(s.card_count, "kartica", "kartice", "kartica")}</span>
+                      ${s.review_count ? `<span class="pill warn">📌 ${s.review_count}</span>` : ""}
+                    </div>
+                    <div class="mini-progress">
+                      <div class="progress-bar"><div class="progress-fill" style="width:${p}%"></div></div>
+                      <span>Tvoj napredak: ${s.known_count}/${s.card_count} (${p}%)</span>
+                    </div>
+                  </article>
+                `;
+              })
+              .join("")}
+          </section>
+        `
+            : `
+          <div class="empty-state" style="padding:22px 18px">
+            <p style="margin:0">Trenutno nema javnih predmeta od drugih korisnika. Uključi opciju <strong>Javno</strong> na bilo kojem predmetu ili grupi da ga podijeliš s kolegama.</p>
           </div>
         `
         }
@@ -628,6 +772,14 @@
       });
     });
 
+    appRoot.querySelectorAll("[data-share-subject]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const subj = subjects.find((x) => x.id === Number(btn.dataset.shareSubject));
+        if (subj) openShareModal("subject", subj, () => loadDashboardView());
+      });
+    });
+
     appRoot.querySelectorAll("[data-edit-subject]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -642,15 +794,30 @@
         const subj = subjects.find((x) => x.id === Number(btn.dataset.deleteSubject));
         if (!subj) return;
         confirmDialog(
-          "Delete Subject",
-          `Delete "${subj.name}" along with all its groups and flashcards? This cannot be undone.`,
-          "Delete",
+          "Obriši predmet",
+          `Obrisati "${subj.name}" zajedno sa svim grupama i karticama? Ova radnja se ne može poništiti.`,
+          "Obriši",
           async () => {
             await api(`/api/subjects/${subj.id}`, { method: "DELETE" });
-            toast("Subject deleted");
+            toast("Predmet je obrisan");
             await loadDashboardView();
           }
         );
+      });
+    });
+
+    appRoot.querySelectorAll("[data-clone-subject]").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        btn.disabled = true;
+        try {
+          const cloned = await api(`/api/subjects/${btn.dataset.cloneSubject}/clone`, { method: "POST", body: {} });
+          toast(`Kopirano u tvoje predmete: ${cloned.name}`);
+          await loadDashboardView();
+        } catch (err) {
+          toast(err.message, true);
+          btn.disabled = false;
+        }
       });
     });
   }
@@ -658,20 +825,20 @@
   function openSubjectModal(existing = null, onSaved = null) {
     let selectedColor = existing?.color || "primary";
     openModal(
-      existing ? "Edit Subject" : "New Subject",
+      existing ? "Uredi predmet" : "Novi predmet",
       `
       <div id="subjErr" class="form-error" hidden></div>
       <form id="subjForm">
         <div class="form-group">
-          <label class="form-label">Subject Name</label>
-          <input class="form-input" name="name" required maxlength="120" value="${esc(existing?.name || "")}" placeholder="e.g. Microbiology, Pathology..." />
+          <label class="form-label">Naziv predmeta</label>
+          <input class="form-input" name="name" required maxlength="120" value="${esc(existing?.name || "")}" placeholder="npr. Mikrobiologija, Patologija..." />
         </div>
         <div class="form-group">
-          <label class="form-label">Description (optional)</label>
-          <input class="form-input" name="description" maxlength="400" value="${esc(existing?.description || "")}" placeholder="e.g. Semester 4 exams" />
+          <label class="form-label">Opis (opcionalno)</label>
+          <input class="form-input" name="description" maxlength="400" value="${esc(existing?.description || "")}" placeholder="npr. 4. semestar" />
         </div>
         <div class="form-group">
-          <label class="form-label">Accent Color</label>
+          <label class="form-label">Boja predmeta</label>
           <div class="color-swatches">
             ${COLORS.map(
               (c) => `
@@ -680,9 +847,18 @@
             ).join("")}
           </div>
         </div>
+        <div class="form-group">
+          <label class="toggle-row">
+            <div>
+              <strong style="display:block;font-size:.9rem">🌐 Javno (podijeli sa drugim korisnicima)</strong>
+              <span class="form-hint" style="margin:0">Ostali korisnici mogu učiti ili kopirati ovaj predmet</span>
+            </div>
+            <input type="checkbox" name="is_public" ${existing?.is_public ? "checked" : ""} />
+          </label>
+        </div>
         <div class="form-actions">
-          <button type="button" class="icon-btn" id="subjCancel">Cancel</button>
-          <button type="submit" class="icon-btn primary">${existing ? "Save Changes" : "Create Subject"}</button>
+          <button type="button" class="icon-btn" id="subjCancel">Otkaži</button>
+          <button type="submit" class="icon-btn primary">${existing ? "Sačuvaj izmjene" : "Kreiraj predmet"}</button>
         </div>
       </form>
       `,
@@ -703,14 +879,15 @@
             name: e.target.name.value.trim(),
             description: e.target.description.value.trim(),
             color: selectedColor,
+            is_public: e.target.is_public.checked,
           };
           try {
             if (existing) {
               await api(`/api/subjects/${existing.id}`, { method: "PUT", body: payload });
-              toast("Subject updated");
+              toast("Predmet je ažuriran");
             } else {
               await api("/api/subjects", { method: "POST", body: payload });
-              toast("Subject created");
+              toast("Predmet je kreiran");
             }
             closeModal();
             if (onSaved) await onSaved();
@@ -724,12 +901,12 @@
     );
   }
 
-  // --- Subject View (Exam Groups) ---
+  // --- Prikaz predmeta (Grupe / Ispiti) ---
   async function loadSubjectView(subjectId) {
     state.view = "subject";
     try {
       state.subject = await api(`/api/subjects/${subjectId}`);
-      document.title = `${state.subject.name} • Flashcards`;
+      document.title = `${state.subject.name} • Kartice`;
       renderSubject();
     } catch (err) {
       toast(err.message, true);
@@ -739,6 +916,7 @@
 
   function renderSubject() {
     const subj = state.subject;
+    const isOwner = Boolean(subj.is_owner);
     const groups = subj.groups || [];
     const totalCards = groups.reduce((acc, g) => acc + g.card_count, 0);
     const knownCards = groups.reduce((acc, g) => acc + g.known_count, 0);
@@ -750,16 +928,27 @@
         <div class="topbar-inner">
           <div class="brand-row">
             <div class="brand-left">
-              <button type="button" class="icon-btn icon-only" id="backDashBtn" title="Back to Dashboard">←</button>
+              <button type="button" class="icon-btn icon-only" id="backDashBtn" title="Nazad na pregled">←</button>
               <div class="brand-text">
                 <h1 class="brand-title">${esc(subj.name)}</h1>
-                <div class="brand-sub">${esc(subj.description || `${groups.length} ${groups.length === 1 ? "group" : "groups"} • ${totalCards} cards`)}</div>
+                <div class="brand-sub">
+                  ${isOwner ? esc(subj.description || `${bsPlural(groups.length, "grupa", "grupe", "grupa")} • ${bsPlural(totalCards, "kartica", "kartice", "kartica")}`) : `Podijeljeno od @${esc(subj.owner_username)}`}
+                </div>
               </div>
             </div>
             <div class="top-actions">
-              <button type="button" class="icon-btn primary" id="newGroupTopBtn">+ Group</button>
-              <button type="button" class="icon-btn icon-only" id="editSubjBtn" title="Edit subject">✏️</button>
-              <button type="button" class="icon-btn icon-only" data-theme-toggle title="Toggle theme">${themeIcon()}</button>
+              ${
+                isOwner
+                  ? `
+                <button type="button" class="icon-btn primary" id="newGroupTopBtn">+ Grupa</button>
+                <button type="button" class="icon-btn ${subj.is_public ? "active" : ""}" id="shareSubjBtn" title="Dijeljenje">${subj.is_public ? "🌐 Javno" : "🔗 Podijeli"}</button>
+                <button type="button" class="icon-btn icon-only" id="editSubjBtn" title="Uredi predmet">✏️</button>
+              `
+                  : `
+                <button type="button" class="icon-btn primary" id="cloneSubjTopBtn">📋 Kopiraj sebi</button>
+              `
+              }
+              <button type="button" class="icon-btn icon-only" data-theme-toggle title="Promijeni temu">${themeIcon()}</button>
             </div>
           </div>
         </div>
@@ -769,18 +958,20 @@
         <section class="summary-banner accent-${esc(subj.color)}">
           <div class="summary-row">
             <div class="entity-meta">
-              <span class="pill accent">${groups.length} ${groups.length === 1 ? "Group" : "Groups"}</span>
-              <span class="pill">${totalCards} ${totalCards === 1 ? "Card" : "Cards"}</span>
-              <span class="pill success">✅ ${knownCards} Known</span>
-              ${reviewCards ? `<span class="pill warn">📌 ${reviewCards} To Review</span>` : ""}
+              <span class="pill accent">${bsPlural(groups.length, "grupa", "grupe", "grupa")}</span>
+              <span class="pill">${bsPlural(totalCards, "kartica", "kartice", "kartica")}</span>
+              <span class="pill success">✅ ${knownCards} naučeno</span>
+              ${reviewCards ? `<span class="pill warn">📌 ${reviewCards} za ponoviti</span>` : ""}
+              ${subj.is_public ? `<span class="pill public">🌐 Javno</span>` : ""}
+              ${!isOwner ? `<span class="pill public">od @${esc(subj.owner_username)}</span>` : ""}
             </div>
-            <strong style="font-size:.9rem;color:var(--text-muted)">${p}% mastered</strong>
+            <strong style="font-size:.9rem;color:var(--text-muted)">${p}% savladano</strong>
           </div>
           <div class="progress-bar"><div class="progress-fill" style="width:${p}%;background:var(--accent, var(--primary))"></div></div>
         </section>
 
         <div class="section-header">
-          <h2 class="section-title">Flashcard Groups</h2>
+          <h2 class="section-title">Grupe kartica</h2>
         </div>
 
         ${
@@ -798,14 +989,24 @@
                         ${g.description ? `<p class="entity-desc">${esc(g.description)}</p>` : ""}
                       </div>
                       <div class="entity-actions">
-                        <button type="button" class="card-mini-btn" data-edit-group="${g.id}" title="Edit group">✏️</button>
-                        <button type="button" class="card-mini-btn danger" data-delete-group="${g.id}" title="Delete group">🗑️</button>
+                        ${
+                          isOwner
+                            ? `
+                          <button type="button" class="card-mini-btn" data-share-group="${g.id}" title="Dijeljenje">${g.effective_public ? "🌐" : "🔗"}</button>
+                          <button type="button" class="card-mini-btn" data-edit-group="${g.id}" title="Uredi grupu">✏️</button>
+                          <button type="button" class="card-mini-btn danger" data-delete-group="${g.id}" title="Obriši grupu">🗑️</button>
+                        `
+                            : `
+                          <button type="button" class="icon-btn small" data-clone-group="${g.id}" title="Kopiraj ovu grupu sebi">📋 Kopiraj</button>
+                        `
+                        }
                       </div>
                     </div>
                     <div class="entity-meta">
-                      <span class="pill">${g.card_count} ${g.card_count === 1 ? "card" : "cards"}</span>
-                      <span class="pill">${g.subtopic_count} ${g.subtopic_count === 1 ? "subtopic" : "subtopics"}</span>
-                      ${g.review_count ? `<span class="pill warn">📌 ${g.review_count} review</span>` : ""}
+                      <span class="pill">${bsPlural(g.card_count, "kartica", "kartice", "kartica")}</span>
+                      <span class="pill">${bsPlural(g.subtopic_count, "podtema", "podteme", "podtema")}</span>
+                      ${g.effective_public ? `<span class="pill public">🌐 Javno</span>` : ""}
+                      ${g.review_count ? `<span class="pill warn">📌 ${g.review_count} za ponoviti</span>` : ""}
                     </div>
                     <div class="mini-progress">
                       <div class="progress-bar"><div class="progress-fill" style="width:${gp}%"></div></div>
@@ -819,9 +1020,9 @@
         `
             : `
           <div class="empty-state">
-            <h3>No groups in ${esc(subj.name)} yet</h3>
-            <p>Create groups like "Exam 1", "Exam 2", or "Midterm" to organize your flashcards.</p>
-            <button type="button" class="icon-btn primary" id="emptyNewGroupBtn">+ Create First Group</button>
+            <h3>Još nema grupa u predmetu ${esc(subj.name)}</h3>
+            <p>${isOwner ? 'Kreiraj grupe kao što su "Ispit 1", "Ispit 2" ili "Parcijala" da organizuješ kartice.' : "Vlasnik još nije dodao javne grupe u ovaj predmet."}</p>
+            ${isOwner ? '<button type="button" class="icon-btn primary" id="emptyNewGroupBtn">+ Kreiraj prvu grupu</button>' : ""}
           </div>
         `
         }
@@ -830,16 +1031,42 @@
 
     appRoot.querySelector("[data-theme-toggle]").addEventListener("click", toggleTheme);
     document.getElementById("backDashBtn").addEventListener("click", () => navigate("/"));
-    document.getElementById("editSubjBtn").addEventListener("click", () =>
-      openSubjectModal(subj, () => loadSubjectView(subj.id))
-    );
-    document.getElementById("newGroupTopBtn").addEventListener("click", () => openGroupModal(subj.id));
-    document.getElementById("emptyNewGroupBtn")?.addEventListener("click", () => openGroupModal(subj.id));
+
+    if (isOwner) {
+      document.getElementById("editSubjBtn").addEventListener("click", () =>
+        openSubjectModal(subj, () => loadSubjectView(subj.id))
+      );
+      document.getElementById("shareSubjBtn").addEventListener("click", () =>
+        openShareModal("subject", subj, () => loadSubjectView(subj.id))
+      );
+      document.getElementById("newGroupTopBtn").addEventListener("click", () => openGroupModal(subj.id));
+      document.getElementById("emptyNewGroupBtn")?.addEventListener("click", () => openGroupModal(subj.id));
+    } else {
+      document.getElementById("cloneSubjTopBtn").addEventListener("click", async (e) => {
+        e.target.disabled = true;
+        try {
+          const cloned = await api(`/api/subjects/${subj.id}/clone`, { method: "POST", body: {} });
+          toast(`Kopirano na tvoj račun: ${cloned.name}`);
+          navigate(`/subjects/${cloned.id}`);
+        } catch (err) {
+          toast(err.message, true);
+          e.target.disabled = false;
+        }
+      });
+    }
 
     appRoot.querySelectorAll("[data-open-group]").forEach((el) => {
       el.addEventListener("click", (e) => {
         if (e.target.closest("button")) return;
         navigate(`/groups/${el.dataset.openGroup}`);
+      });
+    });
+
+    appRoot.querySelectorAll("[data-share-group]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const grp = groups.find((x) => x.id === Number(btn.dataset.shareGroup));
+        if (grp) openShareModal("group", grp, () => loadSubjectView(subj.id));
       });
     });
 
@@ -857,36 +1084,60 @@
         const grp = groups.find((x) => x.id === Number(btn.dataset.deleteGroup));
         if (!grp) return;
         confirmDialog(
-          "Delete Group",
-          `Delete "${grp.name}" and all ${grp.card_count} flashcards inside it?`,
-          "Delete",
+          "Obriši grupu",
+          `Obrisati "${grp.name}" i sve njene kartice (${grp.card_count})?`,
+          "Obriši",
           async () => {
             await api(`/api/groups/${grp.id}`, { method: "DELETE" });
-            toast("Group deleted");
+            toast("Grupa je obrisana");
             await loadSubjectView(subj.id);
           }
         );
+      });
+    });
+
+    appRoot.querySelectorAll("[data-clone-group]").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        btn.disabled = true;
+        try {
+          const cloned = await api(`/api/groups/${btn.dataset.cloneGroup}/clone`, { method: "POST", body: {} });
+          toast(`Grupa kopirana na tvoj račun: ${cloned.name}`);
+          navigate(`/groups/${cloned.id}`);
+        } catch (err) {
+          toast(err.message, true);
+          btn.disabled = false;
+        }
       });
     });
   }
 
   function openGroupModal(subjectId, existing = null, onSaved = null) {
     openModal(
-      existing ? "Edit Group" : "New Group",
+      existing ? "Uredi grupu" : "Nova grupa",
       `
       <div id="grpErr" class="form-error" hidden></div>
       <form id="grpForm">
         <div class="form-group">
-          <label class="form-label">Group Name</label>
-          <input class="form-input" name="name" required maxlength="120" value="${esc(existing?.name || "")}" placeholder="e.g. Exam 1, Exam 2, Fungi & Parasites..." />
+          <label class="form-label">Naziv grupe</label>
+          <input class="form-input" name="name" required maxlength="120" value="${esc(existing?.name || "")}" placeholder="npr. Ispit 1, Ispit 2, Gljive..." />
         </div>
         <div class="form-group">
-          <label class="form-label">Description (optional)</label>
-          <input class="form-input" name="description" maxlength="400" value="${esc(existing?.description || "")}" placeholder="e.g. Chapters 1-4" />
+          <label class="form-label">Opis (opcionalno)</label>
+          <input class="form-input" name="description" maxlength="400" value="${esc(existing?.description || "")}" placeholder="npr. Poglavlja 1–4" />
+        </div>
+        <div class="form-group">
+          <label class="toggle-row">
+            <div>
+              <strong style="display:block;font-size:.9rem">🌐 Javno (podijeli ovu grupu)</strong>
+              <span class="form-hint" style="margin:0">Ostali korisnici mogu učiti ili kopirati ovu grupu</span>
+            </div>
+            <input type="checkbox" name="is_public" ${existing?.is_public ? "checked" : ""} />
+          </label>
         </div>
         <div class="form-actions">
-          <button type="button" class="icon-btn" id="grpCancel">Cancel</button>
-          <button type="submit" class="icon-btn primary">${existing ? "Save Changes" : "Create Group"}</button>
+          <button type="button" class="icon-btn" id="grpCancel">Otkaži</button>
+          <button type="submit" class="icon-btn primary">${existing ? "Sačuvaj izmjene" : "Kreiraj grupu"}</button>
         </div>
       </form>
       `,
@@ -899,14 +1150,15 @@
           const payload = {
             name: e.target.name.value.trim(),
             description: e.target.description.value.trim(),
+            is_public: e.target.is_public.checked,
           };
           try {
             if (existing) {
               await api(`/api/groups/${existing.id}`, { method: "PUT", body: payload });
-              toast("Group updated");
+              toast("Grupa je ažurirana");
             } else {
               await api(`/api/subjects/${subjectId}/groups`, { method: "POST", body: payload });
-              toast("Group created");
+              toast("Grupa je kreirana");
             }
             closeModal();
             if (onSaved) await onSaved();
@@ -920,7 +1172,7 @@
     );
   }
 
-  // --- Group Study View (Template-based) ---
+  // --- Prikaz učenja grupe (po template.html) ---
   async function loadGroupView(groupId, preserveStudyState = false) {
     state.view = "group";
     if (!preserveStudyState) {
@@ -963,7 +1215,7 @@
   function getSubtopics(cards) {
     const subs = [];
     for (const c of cards) {
-      const s = c.subtopic || "General";
+      const s = c.subtopic || "Opšte";
       if (!subs.includes(s)) subs.push(s);
     }
     return subs;
@@ -975,7 +1227,7 @@
       if (state.study.statusFilter === "review" && c.status !== "review") return false;
       if (state.study.statusFilter === "known" && c.status !== "known") return false;
       if (state.study.statusFilter === "unmarked" && c.status !== "unmarked") return false;
-      if (state.study.subtopic !== "all" && (c.subtopic || "General") !== state.study.subtopic) return false;
+      if (state.study.subtopic !== "all" && (c.subtopic || "Opšte") !== state.study.subtopic) return false;
       if (q) {
         const haystack = [c.subtopic, c.question, ...(c.options || []), c.answer, c.source].join(" ").toLowerCase();
         if (!haystack.includes(q)) return false;
@@ -986,6 +1238,7 @@
 
   function renderGroupShell() {
     const grp = state.group;
+    const isOwner = Boolean(grp.is_owner);
     document.body.dataset.mode = state.study.mode;
 
     appRoot.innerHTML = `
@@ -993,28 +1246,37 @@
         <div class="topbar-inner">
           <div class="brand-row with-controls">
             <div class="brand-left">
-              <button type="button" class="icon-btn icon-only" id="backSubjectBtn" title="Back to ${esc(grp.subject_name)}">←</button>
+              <button type="button" class="icon-btn icon-only" id="backSubjectBtn" title="Nazad na ${esc(grp.subject_name)}">←</button>
               <div class="brand-text">
                 <h1 class="brand-title" id="groupTitle">${esc(grp.name)}</h1>
                 <div class="brand-sub" id="groupSubtitle">${esc(grp.subject_name)}</div>
               </div>
             </div>
             <div class="top-actions">
-              <button type="button" class="icon-btn primary" id="addCardTopBtn">+ Card</button>
-              <button type="button" class="icon-btn ${state.study.mode === "list" ? "active" : ""}" id="modeToggleBtn" title="Toggle Study / List mode">
-                <span id="modeToggleText">${state.study.mode === "study" ? "List" : "1-by-1"}</span>
+              ${
+                isOwner
+                  ? `<button type="button" class="icon-btn primary" id="addCardTopBtn">+ Kartica</button>`
+                  : `<button type="button" class="icon-btn primary" id="cloneGroupTopBtn">📋 Kopiraj sebi</button>`
+              }
+              <button type="button" class="icon-btn ${state.study.mode === "list" ? "active" : ""}" id="modeToggleBtn" title="Promijeni prikaz">
+                <span id="modeToggleText">${state.study.mode === "study" ? "Lista" : "1-po-1"}</span>
               </button>
-              <button type="button" class="icon-btn icon-only" id="shuffleBtn" title="Shuffle cards">🔀</button>
-              <button type="button" class="icon-btn icon-only" data-theme-toggle title="Toggle theme">${themeIcon()}</button>
+              <button type="button" class="icon-btn icon-only" id="shuffleBtn" title="Izmiješaj kartice">🔀</button>
+              <button type="button" class="icon-btn icon-only" data-theme-toggle title="Tamna/Svijetla tema">${themeIcon()}</button>
               <div class="menu-wrap">
-                <button type="button" class="icon-btn icon-only" id="groupMoreBtn" title="More options">⋯</button>
+                <button type="button" class="icon-btn icon-only" id="groupMoreBtn" title="Više opcija">⋯</button>
                 <div class="dropdown-menu" id="groupMoreMenu" hidden>
-                  <button type="button" class="dropdown-item" id="importCardsBtn">📥 Import Flashcards</button>
-                  <button type="button" class="dropdown-item" id="exportJsonBtn">📤 Export JSON</button>
-                  <button type="button" class="dropdown-item" id="exportHtmlBtn">📄 Export Offline HTML</button>
+                  ${
+                    isOwner
+                      ? `<button type="button" class="dropdown-item" id="shareGroupMenuBtn">${grp.effective_public ? "🌐 Dijeljenje (Javno)" : "🔗 Podijeli grupu"}</button>`
+                      : `<button type="button" class="dropdown-item" id="copyGroupLinkBtn">🔗 Kopiraj link</button>`
+                  }
+                  ${isOwner ? `<button type="button" class="dropdown-item" id="importCardsBtn">📥 Uvezi kartice</button>` : ""}
+                  <button type="button" class="dropdown-item" id="exportJsonBtn">📤 Izvezi JSON</button>
+                  <button type="button" class="dropdown-item" id="exportHtmlBtn">📄 Izvezi HTML (offline)</button>
                   <div class="dropdown-sep"></div>
-                  <button type="button" class="dropdown-item" id="editGroupMenuBtn">✏️ Edit Group</button>
-                  <button type="button" class="dropdown-item danger" id="resetProgressBtn">↺ Reset Progress</button>
+                  ${isOwner ? `<button type="button" class="dropdown-item" id="editGroupMenuBtn">✏️ Uredi grupu</button>` : ""}
+                  <button type="button" class="dropdown-item danger" id="resetProgressBtn">↺ Resetuj napredak</button>
                 </div>
               </div>
             </div>
@@ -1022,10 +1284,10 @@
 
           <div class="controls-row">
             <div class="chips" id="statusChips">
-              <button class="chip ${state.study.statusFilter === "all" ? "active" : ""}" data-filter="all" type="button" id="chipAll">All (0)</button>
-              <button class="chip ${state.study.statusFilter === "review" ? "active" : ""}" data-filter="review" type="button" id="chipReview">📌 To Review (0)</button>
-              <button class="chip ${state.study.statusFilter === "known" ? "active" : ""}" data-filter="known" type="button" id="chipKnown">✅ Known (0)</button>
-              <button class="chip ${state.study.statusFilter === "unmarked" ? "active" : ""}" data-filter="unmarked" type="button" id="chipUnmarked">Unmarked (0)</button>
+              <button class="chip ${state.study.statusFilter === "all" ? "active" : ""}" data-filter="all" type="button" id="chipAll">Sve (0)</button>
+              <button class="chip ${state.study.statusFilter === "review" ? "active" : ""}" data-filter="review" type="button" id="chipReview">📌 Za ponoviti (0)</button>
+              <button class="chip ${state.study.statusFilter === "known" ? "active" : ""}" data-filter="known" type="button" id="chipKnown">✅ Znam (0)</button>
+              <button class="chip ${state.study.statusFilter === "unmarked" ? "active" : ""}" data-filter="unmarked" type="button" id="chipUnmarked">Neoznačeno (0)</button>
             </div>
             <div class="search-row">
               <input
@@ -1033,7 +1295,7 @@
                 id="searchInput"
                 class="search-input"
                 value="${esc(state.study.search)}"
-                placeholder="Search questions, answers, subtopics..."
+                placeholder="Pretraži pitanja, odgovore, podteme..."
                 autocomplete="off"
               />
             </div>
@@ -1045,11 +1307,11 @@
         <div class="subchips" id="subChips"></div>
 
         <div class="progress-wrap">
-          <span id="positionLabel">0 cards</span>
+          <span id="positionLabel">0 kartica</span>
           <div class="progress-bar">
             <div class="progress-fill" id="progressFill"></div>
           </div>
-          <span id="knownCountLabel">Known: 0</span>
+          <span id="knownCountLabel">Naučeno: 0</span>
         </div>
 
         <div id="emptyState" class="empty-state" hidden></div>
@@ -1057,17 +1319,31 @@
         <section class="cards-list" id="cardsContainer"></section>
 
         <nav class="study-nav" id="studyNav">
-          <button type="button" class="nav-btn" id="prevBtn">← Prev</button>
-          <button type="button" class="nav-btn primary" id="flipBtn">Flip</button>
-          <button type="button" class="nav-btn" id="nextBtn">Next →</button>
+          <button type="button" class="nav-btn" id="prevBtn">← Prethodna</button>
+          <button type="button" class="nav-btn primary" id="flipBtn">Okreni</button>
+          <button type="button" class="nav-btn" id="nextBtn">Sljedeća →</button>
         </nav>
       </main>
     `;
 
-    // Wire topbar events
     appRoot.querySelector("[data-theme-toggle]").addEventListener("click", toggleTheme);
     document.getElementById("backSubjectBtn").addEventListener("click", () => navigate(`/subjects/${grp.subject_id}`));
-    document.getElementById("addCardTopBtn").addEventListener("click", () => openCardModal());
+
+    if (isOwner) {
+      document.getElementById("addCardTopBtn").addEventListener("click", () => openCardModal());
+    } else {
+      document.getElementById("cloneGroupTopBtn").addEventListener("click", async (e) => {
+        e.target.disabled = true;
+        try {
+          const cloned = await api(`/api/groups/${grp.id}/clone`, { method: "POST", body: {} });
+          toast(`Grupa kopirana na tvoj račun: ${cloned.name}`);
+          navigate(`/groups/${cloned.id}`);
+        } catch (err) {
+          toast(err.message, true);
+          e.target.disabled = false;
+        }
+      });
+    }
 
     const moreBtn = document.getElementById("groupMoreBtn");
     const moreMenu = document.getElementById("groupMoreMenu");
@@ -1076,7 +1352,15 @@
       moreMenu.hidden = !moreMenu.hidden;
     });
 
-    document.getElementById("importCardsBtn").addEventListener("click", () => {
+    document.getElementById("shareGroupMenuBtn")?.addEventListener("click", () => {
+      moreMenu.hidden = true;
+      openShareModal("group", grp, () => loadGroupView(grp.id, true));
+    });
+    document.getElementById("copyGroupLinkBtn")?.addEventListener("click", () => {
+      moreMenu.hidden = true;
+      copyText(`${window.location.origin}/groups/${grp.id}`);
+    });
+    document.getElementById("importCardsBtn")?.addEventListener("click", () => {
       moreMenu.hidden = true;
       openImportModal();
     });
@@ -1088,20 +1372,20 @@
       moreMenu.hidden = true;
       window.location.href = `/api/groups/${grp.id}/export?format=html`;
     });
-    document.getElementById("editGroupMenuBtn").addEventListener("click", () => {
+    document.getElementById("editGroupMenuBtn")?.addEventListener("click", () => {
       moreMenu.hidden = true;
       openGroupModal(grp.subject_id, grp, () => loadGroupView(grp.id, true));
     });
     document.getElementById("resetProgressBtn").addEventListener("click", () => {
       moreMenu.hidden = true;
       confirmDialog(
-        "Reset Progress",
-        `Reset Known and Review marks for all cards in "${grp.name}"?`,
-        "Reset",
+        "Resetuj napredak",
+        `Poništiti sve oznake Znam i Ponovi za grupu "${grp.name}"?`,
+        "Resetuj",
         async () => {
           await api(`/api/groups/${grp.id}/reset-progress`, { method: "POST" });
           state.group.cards.forEach((c) => (c.status = "unmarked"));
-          toast("Progress reset");
+          toast("Napredak je resetovan");
           updateGroupView();
         }
       );
@@ -1110,7 +1394,7 @@
     document.getElementById("modeToggleBtn").addEventListener("click", () => {
       state.study.mode = state.study.mode === "study" ? "list" : "study";
       document.body.dataset.mode = state.study.mode;
-      document.getElementById("modeToggleText").textContent = state.study.mode === "study" ? "List" : "1-by-1";
+      document.getElementById("modeToggleText").textContent = state.study.mode === "study" ? "Lista" : "1-po-1";
       document.getElementById("modeToggleBtn").classList.toggle("active", state.study.mode === "list");
       updateGroupView();
     });
@@ -1124,7 +1408,7 @@
       state.study.shuffledOrder = ids;
       state.study.currentIndex = 0;
       state.study.flippedIds.clear();
-      toast("Cards shuffled");
+      toast("Kartice su izmiješane");
       updateGroupView();
     });
 
@@ -1148,7 +1432,7 @@
     document.getElementById("nextBtn").addEventListener("click", () => stepCard(1));
     document.getElementById("flipBtn").addEventListener("click", () => flipCurrentCard());
 
-    // Touch swipe left/right in Study Mode (from template.html)
+    // Swipe lijevo/desno na mobitelu
     const container = document.getElementById("cardsContainer");
     let touchStartX = 0;
     let touchStartY = 0;
@@ -1198,10 +1482,11 @@
   }
 
   function buildCardHTML(card, num, colorClass, isCurrent) {
+    const isOwner = Boolean(state.group?.is_owner);
     const flipped = state.study.flippedIds.has(card.id);
     const qTextHtml = card.question ? `<p class="question-text">${esc(card.question)}</p>` : "";
     const qImgHtml = card.question_image
-      ? `<div class="card-image-wrap"><img class="card-image" src="${esc(card.question_image)}" alt="Question image" loading="lazy" /><button type="button" class="img-zoom-btn" data-zoom-img="${esc(card.question_image)}" data-zoom-label="Front Image">🔍</button></div>`
+      ? `<div class="card-image-wrap"><img class="card-image" src="${esc(card.question_image)}" alt="Slika pitanja" loading="lazy" /><button type="button" class="img-zoom-btn" data-zoom-img="${esc(card.question_image)}" data-zoom-label="Prednja slika">🔍</button></div>`
       : "";
     const optsHtml =
       card.options && card.options.length
@@ -1209,31 +1494,37 @@
         : "";
     const aTextHtml = card.answer ? `<div class="answer-text">${formatAnswerHTML(card.answer)}</div>` : "";
     const aImgHtml = card.answer_image
-      ? `<div class="card-image-wrap"><img class="card-image" src="${esc(card.answer_image)}" alt="Answer image" loading="lazy" /><button type="button" class="img-zoom-btn" data-zoom-img="${esc(card.answer_image)}" data-zoom-label="Back Image">🔍</button></div>`
+      ? `<div class="card-image-wrap"><img class="card-image" src="${esc(card.answer_image)}" alt="Slika odgovora" loading="lazy" /><button type="button" class="img-zoom-btn" data-zoom-img="${esc(card.answer_image)}" data-zoom-label="Zadnja slika">🔍</button></div>`
       : "";
     const statusBadge =
       card.status === "known"
-        ? '<span class="badge badge-status-known">✅ Known</span>'
+        ? '<span class="badge badge-status-known">✅ Znam</span>'
         : card.status === "review"
-        ? '<span class="badge badge-status-review">📌 Review</span>'
+        ? '<span class="badge badge-status-review">📌 Ponovi</span>'
         : "";
-    const srcHtml = card.source ? `<div class="source-tag">Source: ${esc(card.source)}</div>` : "";
+    const srcHtml = card.source ? `<div class="source-tag">Izvor: ${esc(card.source)}</div>` : "";
 
     return `
       <article class="flashcard ${flipped ? "is-flipped" : ""} ${isCurrent ? "current-study-card" : ""}" data-id="${card.id}">
         <div class="card-header">
           <div class="badges">
-            <span class="badge accent-${colorClass}">${esc(card.subtopic || "General")}</span>
+            <span class="badge accent-${colorClass}">${esc(card.subtopic || "Opšte")}</span>
             ${statusBadge}
           </div>
           <div class="card-header-right">
             <span class="card-num">#${num}</span>
-            <button type="button" class="card-mini-btn" data-edit-card="${card.id}" title="Edit card">✏️ Edit</button>
-            <button type="button" class="card-mini-btn danger" data-delete-card="${card.id}" title="Delete card">🗑️</button>
+            ${
+              isOwner
+                ? `
+              <button type="button" class="card-mini-btn" data-edit-card="${card.id}" title="Uredi karticu">✏️ Uredi</button>
+              <button type="button" class="card-mini-btn danger" data-delete-card="${card.id}" title="Obriši karticu">🗑️</button>
+            `
+                : ""
+            }
           </div>
         </div>
         <div class="card-face">
-          <div class="face-label">Question</div>
+          <div class="face-label">Pitanje</div>
           ${qTextHtml}
           ${qImgHtml}
           ${optsHtml}
@@ -1242,13 +1533,13 @@
           <span class="tap-hint-text"></span>
         </div>
         <div class="card-answer">
-          <div class="face-label">Answer</div>
+          <div class="face-label">Odgovor</div>
           ${aTextHtml}
           ${aImgHtml}
           ${srcHtml}
           <div class="mark-row">
-            <button type="button" class="mark-btn known ${card.status === "known" ? "selected" : ""}" data-mark="known">✅ Known</button>
-            <button type="button" class="mark-btn review ${card.status === "review" ? "selected" : ""}" data-mark="review">📌 Review</button>
+            <button type="button" class="mark-btn known ${card.status === "known" ? "selected" : ""}" data-mark="known">✅ Znam</button>
+            <button type="button" class="mark-btn review ${card.status === "review" ? "selected" : ""}" data-mark="review">📌 Ponovi</button>
           </div>
         </div>
       </article>
@@ -1257,10 +1548,10 @@
 
   function updateGroupView() {
     if (state.view !== "group" || !state.group) return;
+    const isOwner = Boolean(state.group.is_owner);
     const allCards = orderedCards();
     const allSubtopics = getSubtopics(state.group.cards || []);
 
-    // Update counts
     let known = 0;
     let review = 0;
     let unmarked = 0;
@@ -1270,26 +1561,30 @@
       else unmarked++;
     }
 
-    document.getElementById("groupSubtitle").textContent =
-      `${state.group.subject_name} • ${allCards.length} ${allCards.length === 1 ? "card" : "cards"} • ${allSubtopics.length} ${allSubtopics.length === 1 ? "subtopic" : "subtopics"}`;
-    document.getElementById("chipAll").textContent = `All (${allCards.length})`;
-    document.getElementById("chipReview").textContent = `📌 To Review (${review})`;
-    document.getElementById("chipKnown").textContent = `✅ Known (${known})`;
-    document.getElementById("chipUnmarked").textContent = `Unmarked (${unmarked})`;
-    document.getElementById("knownCountLabel").textContent = `Known: ${known} / ${allCards.length}`;
+    const ownerTag = isOwner
+      ? state.group.effective_public
+        ? " • 🌐 Javno"
+        : ""
+      : ` • od @${state.group.owner_username}`;
 
-    // Validate active subtopic
+    document.getElementById("groupSubtitle").textContent =
+      `${state.group.subject_name} • ${bsPlural(allCards.length, "kartica", "kartice", "kartica")} • ${bsPlural(allSubtopics.length, "podtema", "podteme", "podtema")}${ownerTag}`;
+    document.getElementById("chipAll").textContent = `Sve (${allCards.length})`;
+    document.getElementById("chipReview").textContent = `📌 Za ponoviti (${review})`;
+    document.getElementById("chipKnown").textContent = `✅ Znam (${known})`;
+    document.getElementById("chipUnmarked").textContent = `Neoznačeno (${unmarked})`;
+    document.getElementById("knownCountLabel").textContent = `Naučeno: ${known} / ${allCards.length}`;
+
     if (state.study.subtopic !== "all" && !allSubtopics.includes(state.study.subtopic)) {
       state.study.subtopic = "all";
     }
 
-    // Build subtopic chips
     const subChipsEl = document.getElementById("subChips");
     if (allSubtopics.length > 1) {
       subChipsEl.innerHTML = [
-        `<button type="button" class="subchip ${state.study.subtopic === "all" ? "active" : ""}" data-sub="all">All subtopics</button>`,
+        `<button type="button" class="subchip ${state.study.subtopic === "all" ? "active" : ""}" data-sub="all">Sve podteme</button>`,
         ...allSubtopics.map((s) => {
-          const count = allCards.filter((c) => (c.subtopic || "General") === s).length;
+          const count = allCards.filter((c) => (c.subtopic || "Opšte") === s).length;
           return `<button type="button" class="subchip ${state.study.subtopic === s ? "active" : ""}" data-sub="${esc(s)}">${esc(s)} (${count})</button>`;
         }),
       ].join("");
@@ -1321,16 +1616,20 @@
       container.innerHTML = "";
       emptyEl.hidden = false;
       emptyEl.innerHTML = `
-        <h3>No flashcards in ${esc(state.group.name)} yet</h3>
-        <p>Add flashcards one by one or bulk import from text, JSON, or an HTML file.</p>
-        <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
-          <button type="button" class="icon-btn primary" id="emptyAddCardBtn">+ Add Flashcard</button>
-          <button type="button" class="icon-btn" id="emptyImportBtn">📥 Import Cards</button>
-        </div>
+        <h3>Još nema kartica u grupi ${esc(state.group.name)}</h3>
+        <p>${isOwner ? "Dodaj kartice jednu po jednu ili uvezi više njih iz teksta, JSON-a ili HTML-a." : "Ova grupa trenutno nema kartica."}</p>
+        ${
+          isOwner
+            ? `<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+                <button type="button" class="icon-btn primary" id="emptyAddCardBtn">+ Dodaj karticu</button>
+                <button type="button" class="icon-btn" id="emptyImportBtn">📥 Uvezi kartice</button>
+              </div>`
+            : ""
+        }
       `;
-      document.getElementById("emptyAddCardBtn").addEventListener("click", () => openCardModal());
-      document.getElementById("emptyImportBtn").addEventListener("click", () => openImportModal());
-      posLabel.textContent = "0 cards";
+      document.getElementById("emptyAddCardBtn")?.addEventListener("click", () => openCardModal());
+      document.getElementById("emptyImportBtn")?.addEventListener("click", () => openImportModal());
+      posLabel.textContent = "0 kartica";
       progressFill.style.width = "0%";
       prevBtn.disabled = true;
       nextBtn.disabled = true;
@@ -1342,9 +1641,9 @@
       container.innerHTML = "";
       emptyEl.hidden = false;
       emptyEl.innerHTML = `
-        <h3>No matching flashcards</h3>
-        <p>Try changing your filter, subtopic, or search query.</p>
-        <button type="button" class="icon-btn" id="clearFiltersBtn">Reset Filters</button>
+        <h3>Nema pronađenih kartica</h3>
+        <p>Promijeni filter, podtemu ili tekst pretrage.</p>
+        <button type="button" class="icon-btn" id="clearFiltersBtn">Poništi filtere</button>
       `;
       document.getElementById("clearFiltersBtn").addEventListener("click", () => {
         state.study.statusFilter = "all";
@@ -1356,7 +1655,7 @@
         });
         updateGroupView();
       });
-      posLabel.textContent = "0 cards";
+      posLabel.textContent = "0 kartica";
       progressFill.style.width = "0%";
       prevBtn.disabled = true;
       nextBtn.disabled = true;
@@ -1366,11 +1665,10 @@
 
     emptyEl.hidden = true;
 
-    // Render cards (grouped by subtopic in List mode unless shuffled, or flat in Study mode)
     if (state.study.mode === "list" && !state.study.shuffledOrder) {
       const grouped = new Map();
       for (const c of visible) {
-        const key = c.subtopic || "General";
+        const key = c.subtopic || "Opšte";
         if (!grouped.has(key)) grouped.set(key, []);
         grouped.get(key).push(c);
       }
@@ -1387,28 +1685,27 @@
         }
       }
       container.innerHTML = parts.join("");
-      posLabel.textContent = `Showing ${visible.length} ${visible.length === 1 ? "card" : "cards"}`;
+      posLabel.textContent = `Prikazano: ${bsPlural(visible.length, "kartica", "kartice", "kartica")}`;
       progressFill.style.width = "100%";
     } else {
       const parts = visible.map((c, idx) => {
-        const col = subtopicColor(c.subtopic || "General", allSubtopics);
+        const col = subtopicColor(c.subtopic || "Opšte", allSubtopics);
         return buildCardHTML(c, idx + 1, col, state.study.mode === "study" && idx === state.study.currentIndex);
       });
       container.innerHTML = parts.join("");
 
       if (state.study.mode === "study") {
-        posLabel.textContent = `Card ${state.study.currentIndex + 1} / ${visible.length}`;
+        posLabel.textContent = `Kartica ${state.study.currentIndex + 1} / ${visible.length}`;
         progressFill.style.width = `${(((state.study.currentIndex + 1) / visible.length) * 100).toFixed(1)}%`;
         prevBtn.disabled = state.study.currentIndex === 0;
         nextBtn.disabled = state.study.currentIndex === visible.length - 1;
         flipBtn.disabled = false;
       } else {
-        posLabel.textContent = `Showing ${visible.length} cards (shuffled)`;
+        posLabel.textContent = `Prikazano ${visible.length} kartica (izmiješano)`;
         progressFill.style.width = "100%";
       }
     }
 
-    // Bind card interactions
     container.querySelectorAll(".flashcard").forEach((cardEl) => {
       const cardId = Number(cardEl.dataset.id);
       cardEl.addEventListener("click", async (e) => {
@@ -1428,10 +1725,10 @@
         const delBtn = e.target.closest("[data-delete-card]");
         if (delBtn) {
           e.stopPropagation();
-          confirmDialog("Delete Flashcard", "Delete this flashcard permanently?", "Delete", async () => {
+          confirmDialog("Obriši karticu", "Trajno obrisati ovu karticu?", "Obriši", async () => {
             await api(`/api/cards/${cardId}`, { method: "DELETE" });
             state.group.cards = state.group.cards.filter((x) => x.id !== cardId);
-            toast("Flashcard deleted");
+            toast("Kartica je obrisana");
             updateGroupView();
           });
           return;
@@ -1463,7 +1760,7 @@
     });
   }
 
-  // --- Card Create / Edit Modal ---
+  // --- Dodaj / Uredi karticu Modal ---
   function openCardModal(existing = null, defaultSubtopic = "") {
     const grp = state.group;
     const subtopics = getSubtopics(grp.cards || []);
@@ -1473,63 +1770,63 @@
     let uploading = false;
 
     openModal(
-      existing ? "Edit Flashcard" : "Add Flashcard",
+      existing ? "Uredi karticu" : "Dodaj karticu",
       `
       <div id="cardErr" class="form-error" hidden></div>
       <form id="cardForm">
         <div class="form-group">
-          <label class="form-label">Subtopic</label>
-          <input class="form-input" name="subtopic" list="subtopicSuggestions" maxlength="120" value="${esc(initialSub)}" placeholder="e.g. Fungi, Protozoa, Lecture 1..." />
+          <label class="form-label">Podtema</label>
+          <input class="form-input" name="subtopic" list="subtopicSuggestions" maxlength="120" value="${esc(initialSub)}" placeholder="npr. Kvasnice, Protozoe, Predavanje 1..." />
           <datalist id="subtopicSuggestions">
             ${subtopics.map((s) => `<option value="${esc(s)}"></option>`).join("")}
           </datalist>
         </div>
 
         <div class="side-box" data-paste-target="question">
-          <div class="side-box-title">Front (Question) — Text, Picture, or Both</div>
-          <textarea class="form-textarea" name="question" rows="3" placeholder="Enter question text (optional if adding a picture)...">${esc(existing?.question || "")}</textarea>
+          <div class="side-box-title">Prednja strana (Pitanje) — Tekst, slika ili oboje</div>
+          <textarea class="form-textarea" name="question" rows="3" placeholder="Unesi tekst pitanja (opcionalno ako dodaješ sliku)...">${esc(existing?.question || "")}</textarea>
           <div class="img-picker-row">
             <label class="icon-btn small" style="margin:0">
-              📷 <span id="qImgBtnLabel">${questionImage ? "Change Picture" : "Add Picture"}</span>
+              📷 <span id="qImgBtnLabel">${questionImage ? "Promijeni sliku" : "Dodaj sliku"}</span>
               <input type="file" id="qImgInput" accept="image/*" hidden />
             </label>
-            <button type="button" class="icon-btn small danger" id="qImgRemove" ${questionImage ? "" : "hidden"}>✕ Remove</button>
-            <span class="form-hint" style="margin:0">Tip: focus here &amp; paste (Ctrl+V)</span>
+            <button type="button" class="icon-btn small danger" id="qImgRemove" ${questionImage ? "" : "hidden"}>✕ Ukloni</button>
+            <span class="form-hint" style="margin:0">Savjet: klikni ovdje i zalijepi (Ctrl+V)</span>
           </div>
           <div id="qImgPreview" class="img-preview-box" ${questionImage ? "" : "hidden"}>
-            ${questionImage ? `<img src="${esc(questionImage)}" alt="Front preview" />` : ""}
+            ${questionImage ? `<img src="${esc(questionImage)}" alt="Pregled prednje slike" />` : ""}
           </div>
         </div>
 
         <div class="form-group">
-          <label class="form-label">Multiple-Choice Options (optional, one per line)</label>
-          <textarea class="form-textarea" name="options" rows="2" style="min-height:56px" placeholder="a) Option 1&#10;b) Option 2">${esc((existing?.options || []).join("\n"))}</textarea>
+          <label class="form-label">Ponuđeni odgovori (opcionalno, jedan po redu)</label>
+          <textarea class="form-textarea" name="options" rows="2" style="min-height:56px" placeholder="a) Opcija 1&#10;b) Opcija 2">${esc((existing?.options || []).join("\n"))}</textarea>
         </div>
 
         <div class="side-box" data-paste-target="answer">
-          <div class="side-box-title">Back (Answer) — Text, Picture, or Both</div>
-          <textarea class="form-textarea" name="answer" rows="3" placeholder="Enter answer text (optional if adding a picture; start lines with '- ' for bullets)...">${esc(existing?.answer || "")}</textarea>
+          <div class="side-box-title">Zadnja strana (Odgovor) — Tekst, slika ili oboje</div>
+          <textarea class="form-textarea" name="answer" rows="3" placeholder="Unesi odgovor (opcionalno ako dodaješ sliku; započni red sa '- ' za listu)...">${esc(existing?.answer || "")}</textarea>
           <div class="img-picker-row">
             <label class="icon-btn small" style="margin:0">
-              📷 <span id="aImgBtnLabel">${answerImage ? "Change Picture" : "Add Picture"}</span>
+              📷 <span id="aImgBtnLabel">${answerImage ? "Promijeni sliku" : "Dodaj sliku"}</span>
               <input type="file" id="aImgInput" accept="image/*" hidden />
             </label>
-            <button type="button" class="icon-btn small danger" id="aImgRemove" ${answerImage ? "" : "hidden"}>✕ Remove</button>
-            <span class="form-hint" style="margin:0">Tip: focus here &amp; paste (Ctrl+V)</span>
+            <button type="button" class="icon-btn small danger" id="aImgRemove" ${answerImage ? "" : "hidden"}>✕ Ukloni</button>
+            <span class="form-hint" style="margin:0">Savjet: klikni ovdje i zalijepi (Ctrl+V)</span>
           </div>
           <div id="aImgPreview" class="img-preview-box" ${answerImage ? "" : "hidden"}>
-            ${answerImage ? `<img src="${esc(answerImage)}" alt="Back preview" />` : ""}
+            ${answerImage ? `<img src="${esc(answerImage)}" alt="Pregled zadnje slike" />` : ""}
           </div>
         </div>
 
         <div class="form-group">
-          <label class="form-label">Source (optional)</label>
-          <input class="form-input" name="source" maxlength="200" value="${esc(existing?.source || "")}" placeholder="e.g. Textbook ch. 5, Slides" />
+          <label class="form-label">Izvor (opcionalno)</label>
+          <input class="form-input" name="source" maxlength="200" value="${esc(existing?.source || "")}" placeholder="npr. Udžbenik str. 42, Predavanje 3" />
         </div>
         <div class="form-actions">
-          <button type="button" class="icon-btn" id="cardCancel">Cancel</button>
-          ${!existing ? '<button type="submit" class="icon-btn" data-add-another="1">Save &amp; Add Another</button>' : ""}
-          <button type="submit" class="icon-btn primary">${existing ? "Save Changes" : "Save Flashcard"}</button>
+          <button type="button" class="icon-btn" id="cardCancel">Otkaži</button>
+          ${!existing ? '<button type="submit" class="icon-btn" data-add-another="1">Sačuvaj i dodaj novu</button>' : ""}
+          <button type="submit" class="icon-btn primary">${existing ? "Sačuvaj izmjene" : "Sačuvaj karticu"}</button>
         </div>
       </form>
       `,
@@ -1544,15 +1841,15 @@
           const rmBtn = body.querySelector(isQ ? "#qImgRemove" : "#aImgRemove");
           const lbl = body.querySelector(isQ ? "#qImgBtnLabel" : "#aImgBtnLabel");
           if (url) {
-            preview.innerHTML = `<img src="${esc(url)}" alt="Preview" />`;
+            preview.innerHTML = `<img src="${esc(url)}" alt="Pregled" />`;
             preview.hidden = false;
             rmBtn.hidden = false;
-            lbl.textContent = "Change Picture";
+            lbl.textContent = "Promijeni sliku";
           } else {
             preview.innerHTML = "";
             preview.hidden = true;
             rmBtn.hidden = true;
-            lbl.textContent = "Add Picture";
+            lbl.textContent = "Dodaj sliku";
           }
         }
 
@@ -1562,7 +1859,7 @@
           uploading = true;
           const lbl = body.querySelector(side === "question" ? "#qImgBtnLabel" : "#aImgBtnLabel");
           const oldText = lbl.textContent;
-          lbl.textContent = "Uploading...";
+          lbl.textContent = "Učitavanje...";
           try {
             const url = await uploadImageFile(file);
             if (side === "question") questionImage = url;
@@ -1594,7 +1891,6 @@
           syncPreview("answer");
         });
 
-        // Clipboard image paste inside either side box
         body.querySelectorAll("[data-paste-target]").forEach((box) => {
           box.addEventListener("paste", (e) => {
             const items = e.clipboardData?.items || [];
@@ -1618,21 +1914,21 @@
         body.querySelector("#cardForm").addEventListener("submit", async (e) => {
           e.preventDefault();
           if (uploading) {
-            err.textContent = "Please wait for image upload to finish";
+            err.textContent = "Sačekaj da se slika učita";
             err.hidden = false;
             return;
           }
           err.hidden = true;
-          const subtopic = e.target.subtopic.value.trim() || "General";
+          const subtopic = e.target.subtopic.value.trim() || "Opšte";
           const question = e.target.question.value.trim();
           const answer = e.target.answer.value.trim();
           if (!question && !questionImage) {
-            err.textContent = "Front side requires text, a picture, or both.";
+            err.textContent = "Prednja strana mora imati tekst, sliku ili oboje.";
             err.hidden = false;
             return;
           }
           if (!answer && !answerImage) {
-            err.textContent = "Back side requires text, a picture, or both.";
+            err.textContent = "Zadnja strana mora imati tekst, sliku ili oboje.";
             err.hidden = false;
             return;
           }
@@ -1654,19 +1950,16 @@
               const updated = await api(`/api/cards/${existing.id}`, { method: "PUT", body: payload });
               const idx = state.group.cards.findIndex((c) => c.id === existing.id);
               if (idx >= 0) state.group.cards[idx] = updated;
-              toast("Flashcard updated");
+              toast("Kartica je ažurirana");
               closeModal();
               updateGroupView();
             } else {
               const created = await api(`/api/groups/${grp.id}/cards`, { method: "POST", body: payload });
               state.group.cards.push(created);
-              toast("Flashcard added");
+              toast("Kartica je dodana");
               updateGroupView();
-              if (addAnother) {
-                openCardModal(null, subtopic);
-              } else {
-                closeModal();
-              }
+              if (addAnother) openCardModal(null, subtopic);
+              else closeModal();
             }
           } catch (ex) {
             err.textContent = ex.message;
@@ -1677,7 +1970,7 @@
     );
   }
 
-  // --- Bulk Import Modal ---
+  // --- Masovni uvoz Modal ---
   function openImportModal() {
     const grp = state.group;
     let mode = "text";
@@ -1688,24 +1981,24 @@
       if (mode === "text") {
         container.innerHTML = `
           <div class="form-group">
-            <label class="form-label">Default Subtopic (used if omitted on a line)</label>
-            <input class="form-input" id="impDefaultSub" value="General" />
+            <label class="form-label">Podrazumijevana podtema (ako nije navedena u redu)</label>
+            <input class="form-input" id="impDefaultSub" value="Opšte" />
           </div>
           <div class="form-group">
-            <label class="form-label">Paste flashcards (one per line)</label>
-            <textarea class="form-textarea" id="impText" rows="7" placeholder="Subtopic | Question | Answer&#10;Fungi | What causes oral thrush? | Candida albicans&#10;What is the vector of malaria? | Female Anopheles mosquito"></textarea>
-            <div class="form-hint">Format: <code>Subtopic | Question | Answer</code> or <code>Question | Answer</code>. Use <code>\\n</code> inside an answer for line breaks.</div>
+            <label class="form-label">Zalijepi kartice (jedna po redu)</label>
+            <textarea class="form-textarea" id="impText" rows="7" placeholder="Podtema | Pitanje | Odgovor&#10;Gljive | Uzročnik soora? | Candida albicans&#10;Vektor malarije? | Ženka komarca Anopheles"></textarea>
+            <div class="form-hint">Format: <code>Podtema | Pitanje | Odgovor</code> ili <code>Pitanje | Odgovor</code>. Za novi red koristi <code>\\n</code>.</div>
           </div>
         `;
       } else if (mode === "json") {
         container.innerHTML = `
           <div class="form-group">
-            <label class="form-label">Upload JSON file (optional)</label>
+            <label class="form-label">Učitaj JSON fajl (opcionalno)</label>
             <input type="file" id="impFile" accept=".json,application/json" class="form-input" />
           </div>
           <div class="form-group">
-            <label class="form-label">Or paste JSON</label>
-            <textarea class="form-textarea" id="impJson" rows="7" placeholder='[{"subtopic": "Fungi", "question": "...", "options": ["a) ..."], "answer": "...", "source": "..."}]'></textarea>
+            <label class="form-label">Ili zalijepi JSON</label>
+            <textarea class="form-textarea" id="impJson" rows="7" placeholder='[{"subtopic": "Gljive", "question": "...", "options": ["a) ..."], "answer": "...", "source": "..."}]'></textarea>
           </div>
         `;
         document.getElementById("impFile").addEventListener("change", async (e) => {
@@ -1715,12 +2008,12 @@
       } else {
         container.innerHTML = `
           <div class="form-group">
-            <label class="form-label">Upload HTML file (template.html format)</label>
+            <label class="form-label">Učitaj HTML fajl (format šablona)</label>
             <input type="file" id="impHtmlFile" accept=".html,.htm,text/html" class="form-input" />
           </div>
           <div class="form-group">
-            <label class="form-label">Or paste HTML containing &lt;article class="flashcard"&gt;</label>
-            <textarea class="form-textarea" id="impHtml" rows="7" placeholder="Paste full HTML or flashcard &lt;article&gt; blocks..."></textarea>
+            <label class="form-label">Ili zalijepi HTML sa &lt;article class="flashcard"&gt;</label>
+            <textarea class="form-textarea" id="impHtml" rows="7" placeholder="Zalijepi HTML fajl ili blokove kartica..."></textarea>
           </div>
         `;
         document.getElementById("impHtmlFile").addEventListener("change", async (e) => {
@@ -1731,18 +2024,18 @@
     }
 
     openModal(
-      `Import into ${grp.name}`,
+      `Uvoz u grupu ${grp.name}`,
       `
       <div class="import-tabs">
-        <button type="button" class="import-tab active" data-imp-tab="text">Quick Text</button>
+        <button type="button" class="import-tab active" data-imp-tab="text">Brzi tekst</button>
         <button type="button" class="import-tab" data-imp-tab="json">JSON</button>
-        <button type="button" class="import-tab" data-imp-tab="html">HTML Template</button>
+        <button type="button" class="import-tab" data-imp-tab="html">HTML šablon</button>
       </div>
       <div id="impErr" class="form-error" hidden></div>
       <div id="importTabContent"></div>
       <div class="form-actions">
-        <button type="button" class="icon-btn" id="impCancel">Cancel</button>
-        <button type="button" class="icon-btn primary" id="impSubmit">Import Flashcards</button>
+        <button type="button" class="icon-btn" id="impCancel">Otkaži</button>
+        <button type="button" class="icon-btn primary" id="impSubmit">Uvezi kartice</button>
       </div>
       `,
       (body) => {
@@ -1765,7 +2058,7 @@
           try {
             let payload;
             if (mode === "text") {
-              const defSub = (document.getElementById("impDefaultSub").value || "General").trim();
+              const defSub = (document.getElementById("impDefaultSub").value || "Opšte").trim();
               const raw = document.getElementById("impText").value;
               const cards = [];
               for (const line of raw.split(/\r?\n/)) {
@@ -1786,22 +2079,22 @@
                   });
                 }
               }
-              if (!cards.length) throw new Error("No valid lines found. Use: Subtopic | Question | Answer");
+              if (!cards.length) throw new Error("Nema validnih redova. Koristi: Podtema | Pitanje | Odgovor");
               payload = { cards };
             } else if (mode === "json") {
               const parsed = JSON.parse(document.getElementById("impJson").value || "[]");
               const cards = Array.isArray(parsed) ? parsed : parsed.cards;
-              if (!Array.isArray(cards) || !cards.length) throw new Error("JSON must be an array of cards or { cards: [...] }");
+              if (!Array.isArray(cards) || !cards.length) throw new Error("JSON mora biti niz kartica ili { cards: [...] }");
               payload = { cards };
             } else {
               const htmlStr = document.getElementById("impHtml").value.trim();
-              if (!htmlStr) throw new Error("Paste or upload an HTML file first");
+              if (!htmlStr) throw new Error("Prvo zalijepi ili učitaj HTML fajl");
               payload = { html: htmlStr };
             }
 
             const res = await api(`/api/groups/${grp.id}/import`, { method: "POST", body: payload });
             state.group.cards.push(...res.cards);
-            toast(`Imported ${res.imported} flashcards`);
+            toast(`Uvezeno: ${bsPlural(res.imported, "kartica", "kartice", "kartica")}`);
             closeModal();
             updateGroupView();
           } catch (ex) {
@@ -1814,7 +2107,7 @@
     );
   }
 
-  // --- Global Keyboard Shortcuts (from template.html) ---
+  // --- Prečice na tastaturi ---
   document.addEventListener("keydown", (e) => {
     if (!modalRoot.hidden) {
       if (e.key === "Escape") closeModal();
@@ -1831,7 +2124,7 @@
     }
   });
 
-  // --- Boot ---
+  // --- Pokretanje ---
   async function boot() {
     initTheme();
     try {

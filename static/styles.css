@@ -530,6 +530,43 @@ button, input, textarea, select {
   border-color: transparent;
 }
 
+.pill.public {
+  background: var(--cyan-soft);
+  color: var(--cyan);
+  border-color: transparent;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  cursor: pointer;
+}
+
+.toggle-row input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.share-link-box {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.share-link-box input {
+  flex: 1;
+  min-width: 0;
+}
+
 /* Color accent tokens */
 .accent-primary { --accent: var(--primary); --accent-soft: var(--primary-soft); }
 .accent-fungi { --accent: var(--fungi); --accent-soft: var(--fungi-soft); }
@@ -1076,10 +1113,10 @@ body[data-mode="study"] .question-text {
 }
 
 .flashcard.is-flipped .tap-hint-text::after {
-  content: "Tap to hide answer";
+  content: "Dodirni da sakriješ odgovor";
 }
 .flashcard:not(.is-flipped) .tap-hint-text::after {
-  content: "Tap card to reveal answer";
+  content: "Dodirni karticu za odgovor";
 }
 
 .mark-row {

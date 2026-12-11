@@ -304,7 +304,7 @@ def export_group_standalone_html(user_id: int, group: dict) -> str:
             a_img_uri = image_to_data_uri(user_id, c.get("answer_image", ""))
             a_img_html = f'<img class="card-img" src="{a_img_uri}" alt="Answer image" />' if a_img_uri else ""
             src_html = (
-                f'<div class="source-tag">Source: {html.escape(c["source"])}</div>'
+                f'<div class="source-tag">Izvor: {html.escape(c["source"])}</div>'
                 if c.get("source")
                 else ""
             )
@@ -316,20 +316,20 @@ def export_group_standalone_html(user_id: int, group: dict) -> str:
           <span class="card-num">#{num}</span>
         </div>
         <div class="card-face">
-          <div class="face-label">Question</div>
+          <div class="face-label">Pitanje</div>
           {q_text_html}
           {q_img_html}
           {opts_html}
         </div>
         <div class="tap-hint"><span class="tap-hint-text"></span></div>
         <div class="card-answer">
-          <div class="face-label">Answer</div>
+          <div class="face-label">Odgovor</div>
           {a_text_html}
           {a_img_html}
           {src_html}
           <div class="mark-row">
-            <button type="button" class="mark-btn known" data-mark="known">✅ Known</button>
-            <button type="button" class="mark-btn review" data-mark="review">📌 Review</button>
+            <button type="button" class="mark-btn known" data-mark="known">✅ Znam</button>
+            <button type="button" class="mark-btn review" data-mark="review">📌 Ponovi</button>
           </div>
         </div>
       </article>"""
@@ -342,7 +342,7 @@ def export_group_standalone_html(user_id: int, group: dict) -> str:
     storage_key = f"fc_export_{group['id']}_v1"
 
     return f"""<!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="bs" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -387,8 +387,8 @@ def export_group_standalone_html(user_id: int, group: dict) -> str:
     .options-list {{ margin:12px 0 0; padding:0; list-style:none; display:flex; flex-direction:column; gap:7px; }}
     .options-list li {{ padding:9px 12px; border-radius:10px; background:var(--bg); border:1px solid var(--border); }}
     .tap-hint {{ padding:0 20px 14px; }}
-    .flashcard:not(.is-flipped) .tap-hint-text::after {{ content:"Tap card to reveal answer"; }}
-    .flashcard.is-flipped .tap-hint-text::after {{ content:"Tap to hide answer"; }}
+    .flashcard:not(.is-flipped) .tap-hint-text::after {{ content:"Dodirni karticu za odgovor"; }}
+    .flashcard.is-flipped .tap-hint-text::after {{ content:"Dodirni da sakriješ odgovor"; }}
     .card-answer {{ display:none; background:var(--surface-back); border-top:1px dashed var(--border); padding:18px 20px; }}
     .flashcard.is-flipped .card-answer {{ display:block; }}
     .mark-row {{ display:flex; gap:8px; margin-top:14px; }}
@@ -403,24 +403,24 @@ def export_group_standalone_html(user_id: int, group: dict) -> str:
 <body data-mode="study">
   <header class="topbar"><div class="topbar-inner">
     <div class="brand-row">
-      <div><h1 class="brand-title">{safe_group_name}</h1><div class="brand-sub">{safe_subject_name} • Offline Export</div></div>
+      <div><h1 class="brand-title">{safe_group_name}</h1><div class="brand-sub">{safe_subject_name} • Offline izvoz</div></div>
       <div class="top-actions">
-        <button class="icon-btn" id="modeBtn" type="button">List</button>
+        <button class="icon-btn" id="modeBtn" type="button">Lista</button>
         <button class="icon-btn" id="shuffleBtn" type="button">🔀</button>
         <button class="icon-btn" id="themeBtn" type="button">🌙</button>
       </div>
     </div>
     <div class="chips" id="statusChips">
-      <button class="chip active" data-filter="all" type="button">All ({len(cards)})</button>
-      <button class="chip" data-filter="review" type="button" id="reviewChip">📌 Review (0)</button>
+      <button class="chip active" data-filter="all" type="button">Sve ({len(cards)})</button>
+      <button class="chip" data-filter="review" type="button" id="reviewChip">📌 Za ponoviti (0)</button>
     </div>
-    <input type="search" id="searchInput" class="search-input" placeholder="Search questions, answers, subtopics..." />
+    <input type="search" id="searchInput" class="search-input" placeholder="Pretraži pitanja, odgovore, podteme..." />
   </div></header>
   <main class="container">
     <div class="subchips" id="subChips"></div>
     <div class="progress-wrap"><span id="posLabel"></span><div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div><span id="knownLabel"></span></div>
     <section class="cards-list" id="cardsContainer">{cards_html}</section>
-    <nav class="study-nav"><button class="nav-btn" id="prevBtn" type="button">← Prev</button><button class="nav-btn primary" id="flipBtn" type="button">Flip</button><button class="nav-btn" id="nextBtn" type="button">Next →</button></nav>
+    <nav class="study-nav"><button class="nav-btn" id="prevBtn" type="button">← Prethodna</button><button class="nav-btn primary" id="flipBtn" type="button">Okreni</button><button class="nav-btn" id="nextBtn" type="button">Sljedeća →</button></nav>
   </main>
   <script>
     (function(){{
@@ -430,16 +430,16 @@ def export_group_standalone_html(user_id: int, group: dict) -> str:
       let filter = "all", sub = "all", q = "", idx = 0, visible = [...allCards];
       const sync = (c) => {{ const st = progress[c.dataset.id]; c.querySelector(".known")?.classList.toggle("selected", st==="known"); c.querySelector(".review")?.classList.toggle("selected", st==="review"); }};
       allCards.forEach(c => {{ sync(c); c.addEventListener("click", e => {{ const b = e.target.closest(".mark-btn"); if(b){{ e.stopPropagation(); const id=c.dataset.id, m=b.dataset.mark; progress[id] = progress[id]===m ? null : m; localStorage.setItem(KEY, JSON.stringify(progress)); sync(c); updateCounts(); apply(); return; }} c.classList.toggle("is-flipped"); }}); }});
-      function updateCounts(){{ let k=0,r=0; allCards.forEach(c=>{{ if(progress[c.dataset.id]==="known")k++; if(progress[c.dataset.id]==="review")r++; }}); document.getElementById("knownLabel").textContent="Known: "+k+" / "+allCards.length; document.getElementById("reviewChip").textContent="📌 Review ("+r+")"; }}
-      function buildSubs(){{ const subs=[...new Set(allCards.map(c=>c.dataset.sub))]; const el=document.getElementById("subChips"); el.innerHTML=""; if(subs.length<=1) return; ["all",...subs].forEach(s=>{{ const b=document.createElement("button"); b.type="button"; b.className="subchip"+(sub===s?" active":""); b.textContent=s==="all"?"All subtopics":s; b.onclick=()=>{{ sub=s; buildSubs(); apply(); }}; el.appendChild(b); }}); }}
-      function render(){{ allCards.forEach(c=>c.classList.remove("current-study-card")); const t=visible.length; const p=document.getElementById("posLabel"), f=document.getElementById("progressFill"); if(!t){{ p.textContent="0 cards"; f.style.width="0%"; return; }} if(document.body.dataset.mode==="study"){{ visible[idx].classList.add("current-study-card"); p.textContent="Card "+(idx+1)+" / "+t; f.style.width=(((idx+1)/t)*100)+"%"; }} else {{ p.textContent="Showing "+t+" cards"; f.style.width="100%"; }} }}
+      function updateCounts(){{ let k=0,r=0; allCards.forEach(c=>{{ if(progress[c.dataset.id]==="known")k++; if(progress[c.dataset.id]==="review")r++; }}); document.getElementById("knownLabel").textContent="Naučeno: "+k+" / "+allCards.length; document.getElementById("reviewChip").textContent="📌 Za ponoviti ("+r+")"; }}
+      function buildSubs(){{ const subs=[...new Set(allCards.map(c=>c.dataset.sub))]; const el=document.getElementById("subChips"); el.innerHTML=""; if(subs.length<=1) return; ["all",...subs].forEach(s=>{{ const b=document.createElement("button"); b.type="button"; b.className="subchip"+(sub===s?" active":""); b.textContent=s==="all"?"Sve podteme":s; b.onclick=()=>{{ sub=s; buildSubs(); apply(); }}; el.appendChild(b); }}); }}
+      function render(){{ allCards.forEach(c=>c.classList.remove("current-study-card")); const t=visible.length; const p=document.getElementById("posLabel"), f=document.getElementById("progressFill"); if(!t){{ p.textContent="0 kartica"; f.style.width="0%"; return; }} if(document.body.dataset.mode==="study"){{ visible[idx].classList.add("current-study-card"); p.textContent="Kartica "+(idx+1)+" / "+t; f.style.width=(((idx+1)/t)*100)+"%"; }} else {{ p.textContent="Prikazano "+t+" kartica"; f.style.width="100%"; }} }}
       function apply(){{ visible=allCards.filter(c=>{{ if(filter==="review"&&progress[c.dataset.id]!=="review")return false; if(sub!=="all"&&c.dataset.sub!==sub)return false; if(q&&!c.textContent.toLowerCase().includes(q))return false; return true; }}); allCards.forEach(c=>c.classList.toggle("hidden-by-filter",!visible.includes(c))); document.querySelectorAll(".group-heading").forEach(h=>{{ h.style.display=document.body.dataset.mode==="list"&&visible.some(c=>c.dataset.sub===h.dataset.headingSub)?"flex":"none"; }}); if(idx>=visible.length)idx=0; render(); }}
       document.getElementById("statusChips").onclick=e=>{{ const b=e.target.closest(".chip"); if(!b)return; document.querySelectorAll(".chip").forEach(x=>x.classList.remove("active")); b.classList.add("active"); filter=b.dataset.filter; idx=0; apply(); }};
       document.getElementById("searchInput").oninput=e=>{{ q=e.target.value.trim().toLowerCase(); idx=0; apply(); }};
       document.getElementById("prevBtn").onclick=()=>{{ if(idx>0){{ visible[idx].classList.remove("is-flipped"); idx--; render(); }} }};
       document.getElementById("nextBtn").onclick=()=>{{ if(idx<visible.length-1){{ visible[idx].classList.remove("is-flipped"); idx++; render(); }} }};
       document.getElementById("flipBtn").onclick=()=>visible[idx]?.classList.toggle("is-flipped");
-      document.getElementById("modeBtn").onclick=e=>{{ const m=document.body.dataset.mode==="study"?"list":"study"; document.body.dataset.mode=m; e.target.textContent=m==="study"?"List":"1-by-1"; apply(); }};
+      document.getElementById("modeBtn").onclick=e=>{{ const m=document.body.dataset.mode==="study"?"list":"study"; document.body.dataset.mode=m; e.target.textContent=m==="study"?"Lista":"1-po-1"; apply(); }};
       document.getElementById("shuffleBtn").onclick=()=>{{ for(let i=visible.length-1;i>0;i--){{ const j=Math.floor(Math.random()*(i+1)); [visible[i],visible[j]]=[visible[j],visible[i]]; }} visible.forEach(c=>document.getElementById("cardsContainer").appendChild(c)); idx=0; render(); }};
       document.getElementById("themeBtn").onclick=e=>{{ const n=document.documentElement.dataset.theme==="dark"?"light":"dark"; document.documentElement.dataset.theme=n; e.target.textContent=n==="dark"?"☀️":"🌙"; }};
       updateCounts(); buildSubs(); apply();
@@ -636,7 +636,7 @@ class AppHandler(BaseHTTPRequestHandler):
             if not user:
                 return
             owner_id = int(m.group(1))
-            if owner_id != user["id"]:
+            if owner_id != user["id"] and not db.is_image_public(path):
                 self._send_json({"error": "Forbidden"}, HTTPStatus.FORBIDDEN)
                 return
             fpath = resolve_upload_file(owner_id, path)
@@ -661,7 +661,7 @@ class AppHandler(BaseHTTPRequestHandler):
             fmt = (parse_qs(parsed.query).get("format") or ["json"])[0].lower()
             slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", detail["name"]).strip("-").lower() or "flashcards"
             if fmt == "html":
-                doc = export_group_standalone_html(user["id"], detail).encode("utf-8")
+                doc = export_group_standalone_html(detail["user_id"], detail).encode("utf-8")
                 self._send_bytes(
                     doc,
                     "text/html; charset=utf-8",
@@ -711,10 +711,10 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/auth/register":
             if not ALLOW_REGISTRATION:
-                self._send_json({"error": "Registration is disabled"}, HTTPStatus.FORBIDDEN)
+                self._send_json({"error": "Registracija novih računa je isključena"}, HTTPStatus.FORBIDDEN)
                 return
             if is_rate_limited(self._client_ip()):
-                self._send_json({"error": "Too many attempts. Please wait a few minutes."}, HTTPStatus.TOO_MANY_REQUESTS)
+                self._send_json({"error": "Previše pokušaja. Sačekaj nekoliko minuta."}, HTTPStatus.TOO_MANY_REQUESTS)
                 return
             data = self._read_json()
             if data is None:
@@ -723,17 +723,17 @@ class AppHandler(BaseHTTPRequestHandler):
             password = str(data.get("password", ""))
             if not re.fullmatch(r"[A-Za-z0-9_.-]{3,32}", username):
                 self._send_json(
-                    {"error": "Username must be 3-32 characters (letters, numbers, _, ., -)"},
+                    {"error": "Korisničko ime mora imati 3–32 karaktera (slova, brojevi, _, ., -)"},
                     HTTPStatus.BAD_REQUEST,
                 )
                 return
             if len(password) < 6 or len(password) > 128:
-                self._send_json({"error": "Password must be at least 6 characters"}, HTTPStatus.BAD_REQUEST)
+                self._send_json({"error": "Lozinka mora imati najmanje 6 karaktera"}, HTTPStatus.BAD_REQUEST)
                 return
             try:
                 user = db.create_user(username, password)
             except sqlite3.IntegrityError:
-                self._send_json({"error": "Username is already taken"}, HTTPStatus.CONFLICT)
+                self._send_json({"error": "Korisničko ime je već zauzeto"}, HTTPStatus.CONFLICT)
                 return
             token, _ = db.create_session(user["id"])
             self._send_json(
@@ -745,7 +745,7 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/auth/login":
             if is_rate_limited(self._client_ip()):
-                self._send_json({"error": "Too many attempts. Please wait a few minutes."}, HTTPStatus.TOO_MANY_REQUESTS)
+                self._send_json({"error": "Previše pokušaja. Sačekaj nekoliko minuta."}, HTTPStatus.TOO_MANY_REQUESTS)
                 return
             data = self._read_json()
             if data is None:
@@ -754,7 +754,7 @@ class AppHandler(BaseHTTPRequestHandler):
             password = str(data.get("password", ""))
             user = db.authenticate_user(username, password)
             if not user:
-                self._send_json({"error": "Invalid username or password"}, HTTPStatus.UNAUTHORIZED)
+                self._send_json({"error": "Pogrešno korisničko ime ili lozinka"}, HTTPStatus.UNAUTHORIZED)
                 return
             token, _ = db.create_session(user["id"])
             self._send_json({"user": user}, extra_headers=[self._session_cookie_header(token)])
@@ -775,10 +775,10 @@ class AppHandler(BaseHTTPRequestHandler):
             current_pw = str(data.get("current_password", ""))
             new_pw = str(data.get("new_password", ""))
             if len(new_pw) < 6 or len(new_pw) > 128:
-                self._send_json({"error": "New password must be at least 6 characters"}, HTTPStatus.BAD_REQUEST)
+                self._send_json({"error": "Nova lozinka mora imati najmanje 6 karaktera"}, HTTPStatus.BAD_REQUEST)
                 return
             if not db.change_password(user["id"], current_pw, new_pw):
-                self._send_json({"error": "Current password is incorrect"}, HTTPStatus.BAD_REQUEST)
+                self._send_json({"error": "Trenutna lozinka nije tačna"}, HTTPStatus.BAD_REQUEST)
                 return
             self._send_json({"ok": True})
             return
@@ -793,11 +793,24 @@ class AppHandler(BaseHTTPRequestHandler):
             name = str(data.get("name", "")).strip()
             description = str(data.get("description", "")).strip()
             color = str(data.get("color", "primary")).strip()
+            is_public = bool(data.get("is_public", False))
             if not name or len(name) > 120:
                 self._send_json({"error": "Subject name is required (max 120 chars)"}, HTTPStatus.BAD_REQUEST)
                 return
-            subj = db.create_subject(user["id"], name, description[:400], color)
+            subj = db.create_subject(user["id"], name, description[:400], color, is_public=is_public)
             self._send_json(subj, HTTPStatus.CREATED)
+            return
+
+        m = re.fullmatch(r"/api/subjects/(\d+)/clone", path)
+        if m:
+            user = self._require_auth()
+            if not user:
+                return
+            cloned = db.clone_subject(user["id"], int(m.group(1)), UPLOADS_DIR)
+            if not cloned:
+                self._send_json({"error": "Subject not found or not shared"}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json(cloned, HTTPStatus.CREATED)
             return
 
         m = re.fullmatch(r"/api/subjects/(\d+)/groups", path)
@@ -810,14 +823,32 @@ class AppHandler(BaseHTTPRequestHandler):
                 return
             name = str(data.get("name", "")).strip()
             description = str(data.get("description", "")).strip()
+            is_public = bool(data.get("is_public", False))
             if not name or len(name) > 120:
                 self._send_json({"error": "Group name is required (max 120 chars)"}, HTTPStatus.BAD_REQUEST)
                 return
-            grp = db.create_group(user["id"], int(m.group(1)), name, description[:400])
+            grp = db.create_group(user["id"], int(m.group(1)), name, description[:400], is_public=is_public)
             if not grp:
                 self._send_json({"error": "Subject not found"}, HTTPStatus.NOT_FOUND)
                 return
             self._send_json(grp, HTTPStatus.CREATED)
+            return
+
+        m = re.fullmatch(r"/api/groups/(\d+)/clone", path)
+        if m:
+            user = self._require_auth()
+            if not user:
+                return
+            data = self._read_json()
+            if data is None:
+                return
+            target_subj = data.get("subject_id")
+            target_subj_id = int(target_subj) if isinstance(target_subj, int) else None
+            cloned = db.clone_group(user["id"], int(m.group(1)), target_subj_id, UPLOADS_DIR)
+            if not cloned:
+                self._send_json({"error": "Group not found or not shared"}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json(cloned, HTTPStatus.CREATED)
             return
 
         if path == "/api/uploads":
@@ -938,10 +969,11 @@ class AppHandler(BaseHTTPRequestHandler):
             name = str(data.get("name", "")).strip()
             description = str(data.get("description", "")).strip()
             color = str(data.get("color", "primary")).strip()
+            is_public = data.get("is_public") if isinstance(data.get("is_public"), bool) else None
             if not name or len(name) > 120:
                 self._send_json({"error": "Subject name is required"}, HTTPStatus.BAD_REQUEST)
                 return
-            updated = db.update_subject(user["id"], int(m.group(1)), name, description[:400], color)
+            updated = db.update_subject(user["id"], int(m.group(1)), name, description[:400], color, is_public=is_public)
             if not updated:
                 self._send_json({"error": "Subject not found"}, HTTPStatus.NOT_FOUND)
                 return
@@ -958,10 +990,11 @@ class AppHandler(BaseHTTPRequestHandler):
                 return
             name = str(data.get("name", "")).strip()
             description = str(data.get("description", "")).strip()
+            is_public = data.get("is_public") if isinstance(data.get("is_public"), bool) else None
             if not name or len(name) > 120:
                 self._send_json({"error": "Group name is required"}, HTTPStatus.BAD_REQUEST)
                 return
-            updated = db.update_group(user["id"], int(m.group(1)), name, description[:400])
+            updated = db.update_group(user["id"], int(m.group(1)), name, description[:400], is_public=is_public)
             if not updated:
                 self._send_json({"error": "Group not found"}, HTTPStatus.NOT_FOUND)
                 return
@@ -1013,6 +1046,36 @@ class AppHandler(BaseHTTPRequestHandler):
         if not self._require_csrf_header():
             return
         path = urlparse(self.path).path
+
+        m = re.fullmatch(r"/api/subjects/(\d+)/visibility", path)
+        if m:
+            user = self._require_auth()
+            if not user:
+                return
+            data = self._read_json()
+            if data is None:
+                return
+            updated = db.set_subject_public(user["id"], int(m.group(1)), bool(data.get("is_public", False)))
+            if not updated:
+                self._send_json({"error": "Subject not found"}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json(updated)
+            return
+
+        m = re.fullmatch(r"/api/groups/(\d+)/visibility", path)
+        if m:
+            user = self._require_auth()
+            if not user:
+                return
+            data = self._read_json()
+            if data is None:
+                return
+            updated = db.set_group_public(user["id"], int(m.group(1)), bool(data.get("is_public", False)))
+            if not updated:
+                self._send_json({"error": "Group not found"}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json(updated)
+            return
 
         m = re.fullmatch(r"/api/cards/(\d+)/status", path)
         if m:
