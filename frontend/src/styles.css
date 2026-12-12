@@ -1072,10 +1072,22 @@
   }
   .lightbox-stage.is-zoomed { cursor: grab; touch-action: none; text-align: start; }
   .lightbox-stage.is-dragging { cursor: grabbing; }
-  .lightbox-img { display: inline-block; max-inline-size: 100%; max-block-size: 70dvh; border-radius: 4px; -webkit-user-drag: none; user-select: none; }
-  .lightbox-img.zoom-2 { max-inline-size: none; max-block-size: none; inline-size: 180%; }
-  .lightbox-img.zoom-3 { max-inline-size: none; max-block-size: none; inline-size: 280%; }
-  .lightbox-img.zoom-4 { max-inline-size: none; max-block-size: none; inline-size: 400%; }
+  .lightbox-canvas {
+    position: relative;
+    display: inline-block;
+    inline-size: fit-content;
+    max-inline-size: 100%;
+    line-height: 0;
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .lightbox-img { display: block; max-inline-size: 100%; max-block-size: 70dvh; inline-size: auto; block-size: auto; -webkit-user-drag: none; user-select: none; }
+  .lightbox-canvas.zoom-2 { max-inline-size: none; inline-size: 180%; }
+  .lightbox-canvas.zoom-3 { max-inline-size: none; inline-size: 280%; }
+  .lightbox-canvas.zoom-4 { max-inline-size: none; inline-size: 400%; }
+  .lightbox-canvas.zoom-2 .lightbox-img,
+  .lightbox-canvas.zoom-3 .lightbox-img,
+  .lightbox-canvas.zoom-4 .lightbox-img { max-inline-size: none; max-block-size: none; inline-size: 100%; block-size: auto; }
 
   .import-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.2rem; background: var(--bg); padding: 0.2rem; border-radius: var(--r-sm); margin-block-end: 0.85rem; }
   .import-tab { border: none; background: transparent; color: var(--text-muted); padding: 0.42rem 0.25rem; border-radius: 5px; font-size: 0.8rem; font-weight: 550; cursor: pointer; }

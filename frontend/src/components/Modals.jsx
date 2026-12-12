@@ -676,17 +676,24 @@ export function SubtopicModal({ open, onClose, groupId, subtopics = [], onSaved,
 }
 
 export function LightboxModal({ src, onClose }) {
+  const payload = typeof src === "string" ? { src, occlusions: [], flipped: false, revealedIds: [] } : src;
+  const imgSrc = payload?.src || "";
+  const occlusions = payload?.occlusions || [];
+  const flipped = Boolean(payload?.flipped);
+
   const [zoom, setZoom] = useState(1);
   const [dragging, setDragging] = useState(false);
+  const [revealedIds, setRevealedIds] = useState(() => new Set());
   const stageRef = useRef(null);
-  const dragRef = useRef({ active: false, startX: 0, startY: 0, scrollLeft: 0, scrollTop: 0 });
+  const dragRef = useRef({ active: false, moved: false, startX: 0, startY: 0, scrollLeft: 0, scrollTop: 0 });
 
   useEffect(() => {
-    if (src) {
+    if (imgSrc) {
       setZoom(1);
       setDragging(false);
+      setRevealedIds(new Set(payload?.revealedIds || []));
     }
-  }, [src]);
+  }, [imgSrc, src]);
 
   const applyZoom = (nextZoom, focusRatioX = null, focusRatioY = null) => {
     const el = stageRef.current;
@@ -718,6 +725,7 @@ export function LightboxModal({ src, onClose }) {
     el.setPointerCapture?.(e.pointerId);
     dragRef.current = {
       active: true,
+      moved: false,
       startX: e.clientX,
       startY: e.clientY,
       scrollLeft: el.scrollLeft,
@@ -731,8 +739,11 @@ export function LightboxModal({ src, onClose }) {
     if (!d.active) return;
     const el = stageRef.current;
     if (!el) return;
-    el.scrollLeft = d.scrollLeft - (e.clientX - d.startX);
-    el.scrollTop = d.scrollTop - (e.clientY - d.startY);
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) d.moved = true;
+    el.scrollLeft = d.scrollLeft - dx;
+    el.scrollTop = d.scrollTop - dy;
   };
 
   const onPointerUp = (e) => {
@@ -740,9 +751,13 @@ export function LightboxModal({ src, onClose }) {
     dragRef.current.active = false;
     setDragging(false);
     stageRef.current?.releasePointerCapture?.(e.pointerId);
+    setTimeout(() => {
+      dragRef.current.moved = false;
+    }, 40);
   };
 
   const onDoubleClick = (e) => {
+    if (e.target.closest(".occ-rect")) return;
     const el = stageRef.current;
     if (zoom > 1) {
       applyZoom(1);
@@ -758,8 +773,19 @@ export function LightboxModal({ src, onClose }) {
     applyZoom(2, rx, ry);
   };
 
+  const toggleMask = (e, id) => {
+    e.stopPropagation();
+    if (dragRef.current.moved) return;
+    setRevealedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   return (
-    <Dialog open={Boolean(src)} title="Pregled slike" onClose={onClose} lightbox>
+    <Dialog open={Boolean(imgSrc)} title="Pregled slike" onClose={onClose} lightbox>
       <div className="lightbox-toolbar">
         <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
           {zoom > 1
@@ -788,13 +814,68 @@ export function LightboxModal({ src, onClose }) {
         onPointerCancel={onPointerUp}
         onDoubleClick={onDoubleClick}
       >
-        {src && (
-          <img
-            src={src}
-            alt="Uvećana slika"
-            draggable={false}
-            className={`lightbox-img${zoom > 1 ? ` zoom-${zoom}` : ""}`}
-          />
+        {imgSrc && (
+          <div className={`lightbox-canvas${zoom > 1 ? ` zoom-${zoom}` : ""}`}>
+            <img
+              src={imgSrc}
+              alt="Uvećana slika"
+              draggable={false}
+              className="lightbox-img"
+            />
+            {occlusions.length > 0 && (
+              <svg className="occlusion-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="Skriveni dijelovi slike">
+                {occlusions.map((rect, idx) => {
+                  const rid = rect.id || `occ-${idx}`;
+                  const isRev = flipped || revealedIds.has(rid);
+                  const x = Math.max(0, Math.min(100, Number(rect.x) * 100));
+                  const y = Math.max(0, Math.min(100, Number(rect.y) * 100));
+                  const w = Math.max(1, Math.min(100 - x, Number(rect.w) * 100));
+                  const h = Math.max(1, Math.min(100 - y, Number(rect.h) * 100));
+                  return (
+                    <g key={rid} onClick={(e) => toggleMask(e, rid)}>
+                      <rect
+                        className={`occ-rect${isRev ? " revealed" : ""}`}
+                        x={x}
+                        y={y}
+                        width={w}
+                        height={h}
+                        rx="0.8"
+                      />
+                      {!isRev ? (
+                        <text
+                          x={x + w / 2}
+                          y={y + h / 2}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fill="#ffffff"
+                          fontSize="3.6"
+                          fontWeight="700"
+                          style={{ pointerEvents: "none", userSelect: "none" }}
+                        >
+                          {idx + 1}
+                        </text>
+                      ) : rect.label ? (
+                        <text
+                          x={x + w / 2}
+                          y={Math.max(3, y - 1.2)}
+                          textAnchor="middle"
+                          fill="#15803d"
+                          stroke="#ffffff"
+                          strokeWidth="0.6"
+                          paintOrder="stroke"
+                          fontSize="3.1"
+                          fontWeight="700"
+                          style={{ pointerEvents: "none", userSelect: "none" }}
+                        >
+                          {rect.label}
+                        </text>
+                      ) : null}
+                    </g>
+                  );
+                })}
+              </svg>
+            )}
+          </div>
         )}
       </div>
     </Dialog>

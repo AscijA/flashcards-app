@@ -27,7 +27,7 @@ export function OcclusionImage({ src, occlusions = [], flipped = false, onZoom, 
         loading="lazy"
         onClick={(e) => {
           e.stopPropagation();
-          onZoom?.(src);
+          onZoom?.({ src, occlusions: [], flipped });
         }}
       />
     );
@@ -40,7 +40,7 @@ export function OcclusionImage({ src, occlusions = [], flipped = false, onZoom, 
         alt={alt}
         className="card-image"
         loading="lazy"
-        onClick={() => onZoom?.(src)}
+        onClick={() => onZoom?.({ src, occlusions, flipped, revealedIds: Array.from(revealedIds) })}
       />
       <svg className="occlusion-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="Skriveni dijelovi slike">
         {occlusions.map((rect, idx) => {
