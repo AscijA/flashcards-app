@@ -1,12 +1,12 @@
 {
-  "name": "Kartice za učenje",
+  "name": "Kartice",
   "short_name": "Kartice",
-  "description": "Jednostavna i brza aplikacija za učenje pomoću kartica",
+  "description": "Jednostavna aplikacija za učenje pomoću kartica",
   "lang": "bs",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f5f2eb",
-  "theme_color": "#185c4d",
+  "background_color": "#f8f8f9",
+  "theme_color": "#18181b",
   "icons": [
     {
       "src": "/static/icon-192.png",
