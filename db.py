@@ -112,7 +112,6 @@ def init_db() -> None:
                 PRIMARY KEY (user_id, card_id)
             );
             CREATE INDEX IF NOT EXISTS idx_card_progress_card ON card_progress(card_id);
-            CREATE INDEX IF NOT EXISTS idx_card_progress_due ON card_progress(user_id, next_review_at);
 
             CREATE TABLE IF NOT EXISTS group_activity (
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -146,6 +145,7 @@ def init_db() -> None:
             conn.execute("ALTER TABLE card_progress ADD COLUMN streak INTEGER NOT NULL DEFAULT 0")
         if "next_review_at" not in cp_cols:
             conn.execute("ALTER TABLE card_progress ADD COLUMN next_review_at TEXT")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_card_progress_due ON card_progress(user_id, next_review_at)")
 
         # Migrate legacy statuses and group study timestamps
         conn.execute(
