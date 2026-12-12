@@ -6,3 +6,5 @@ data/
 *.db-wal
 .env
 .DS_Store
+frontend/node_modules/
+dist/
