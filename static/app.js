@@ -59,6 +59,7 @@
     study: {
       mode: "study",
       statusFilter: "all",
+      activeTag: "all",
       subtopic: "all",
       search: "",
       reversed: false,
@@ -227,6 +228,7 @@
         JSON.stringify({
           mode: state.study.mode,
           statusFilter: state.study.statusFilter,
+          activeTag: state.study.activeTag,
           subtopic: state.study.subtopic,
           reversed: state.study.reversed,
           currentIndex: state.study.currentIndex,
@@ -595,7 +597,7 @@
         <div class="guide-block">
           <h3>Organizacija</h3>
           <ul>
-            <li><strong>Predmet → Grupa → Podteme:</strong> napravi predmet (npr. Patologija), unutar njega grupe (Ispit 1, Ispit 2), a kartice razvrstaj po podtemama.</li>
+            <li><strong>Predmet → Grupa → Tagovi i podteme:</strong> napravi predmet (npr. Mikrobiologija), grupu (Parcijala 1) i dodaj tagove (npr. <em>Gljive; Virusi; Paraziti</em>). Svaka kartica može imati jedan ili više tagova i filtrirati se po njima.</li>
             <li>Podtemu možeš preimenovati odjednom u meniju <strong>⋯</strong>, a karticu premjestiti u drugu grupu pri uređivanju.</li>
           </ul>
         </div>
@@ -1029,6 +1031,11 @@
           <input class="form-input" name="name" required maxlength="120" value="${esc(existing?.name || "")}" placeholder="npr. Patologija, Mikrobiologija…" />
         </div>
         <div class="form-group">
+          <label class="form-label">Tagovi grupe (opcionalno)</label>
+          <input class="form-input" name="tags" maxlength="400" value="${esc((existing?.tags || []).join("; "))}" placeholder="npr. Gljive; Virusi; Paraziti" />
+          <div class="form-hint">Razdvoji sa <code>;</code> ili <code>,</code> — kartice u grupi mogu imati jedan ili više ovih tagova.</div>
+        </div>
+        <div class="form-group">
           <label class="form-label">Opis (opcionalno)</label>
           <input class="form-input" name="description" maxlength="400" value="${esc(existing?.description || "")}" placeholder="npr. 4. semestar" />
         </div>
@@ -1172,7 +1179,7 @@
                           ${g.effective_public && !subj.is_public ? `<span class="quiet-tag">Javno</span>` : ""}
                           ${g.due_count ? `<span class="quiet-tag warn">${g.due_count} za ponoviti</span>` : ""}
                         </div>
-                        <div class="list-row-sub">${bsPlural(g.card_count, "kartica", "kartice", "kartica")} · ${bsPlural(g.subtopic_count, "podtema", "podteme", "podtema")}${g.description ? ` · ${esc(g.description)}` : ""}</div>
+                        <div class="list-row-sub">${bsPlural(g.card_count, "kartica", "kartice", "kartica")} · ${bsPlural(g.subtopic_count, "podtema", "podteme", "podtema")}${g.tags && g.tags.length ? ` · ${esc(g.tags.join(", "))}` : ""}${g.description ? ` · ${esc(g.description)}` : ""}</div>
                       </div>
                     </div>
                     <div class="list-row-right">
@@ -1300,6 +1307,11 @@
           <input class="form-input" name="name" required maxlength="120" value="${esc(existing?.name || "")}" placeholder="npr. Ispit 1, Ispit 2…" />
         </div>
         <div class="form-group">
+          <label class="form-label">Tagovi grupe (opcionalno)</label>
+          <input class="form-input" name="tags" maxlength="400" value="${esc((existing?.tags || []).join("; "))}" placeholder="npr. Gljive; Virusi; Paraziti" />
+          <div class="form-hint">Razdvoji sa <code>;</code> ili <code>,</code> — kartice u grupi mogu imati jedan ili više ovih tagova.</div>
+        </div>
+        <div class="form-group">
           <label class="form-label">Opis (opcionalno)</label>
           <input class="form-input" name="description" maxlength="400" value="${esc(existing?.description || "")}" placeholder="npr. Poglavlja 1–4" />
         </div>
@@ -1327,6 +1339,7 @@
           const payload = {
             name: e.target.name.value.trim(),
             description: e.target.description.value.trim(),
+            tags: e.target.tags.value.trim(),
             is_public: e.target.is_public.checked,
           };
           try {
@@ -1484,6 +1497,7 @@
       state.study = {
         mode: saved?.mode || "study",
         statusFilter: focusCardId ? "all" : saved?.statusFilter || "all",
+        activeTag: focusCardId ? "all" : saved?.activeTag || "all",
         subtopic: focusCardId ? "all" : saved?.subtopic || "all",
         search: "",
         reversed: Boolean(saved?.reversed),
@@ -1526,6 +1540,29 @@
     return out;
   }
 
+  function getGroupTags() {
+    const seen = new Set();
+    const out = [];
+    const add = (t) => {
+      const clean = String(t || "").trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(clean);
+      }
+    };
+    (state.group?.tags || []).forEach(add);
+    (state.group?.cards || []).forEach((c) => (c.tags || []).forEach(add));
+    return out;
+  }
+
+  function cardHasTag(card, tag) {
+    if (!tag || tag === "all") return true;
+    const target = tag.toLowerCase();
+    return (card.tags || []).some((t) => t.toLowerCase() === target);
+  }
+
   function getSubtopics(cards) {
     const subs = [];
     for (const c of cards) {
@@ -1539,13 +1576,14 @@
     if (state.view === "queue") return state.queue?.cards || [];
     const q = state.study.search.trim().toLowerCase();
     return orderedCards().filter((c) => {
+      if (state.study.activeTag !== "all" && !cardHasTag(c, state.study.activeTag)) return false;
       if (state.study.statusFilter === "due" && !isCardDue(c)) return false;
       if (state.study.statusFilter === "review" && c.status !== "review") return false;
       if (state.study.statusFilter === "known" && c.status !== "known") return false;
       if (state.study.statusFilter === "unmarked" && c.status !== "unmarked") return false;
       if (state.study.subtopic !== "all" && (c.subtopic || "Opšte") !== state.study.subtopic) return false;
       if (q) {
-        const haystack = [c.subtopic, c.question, ...(c.options || []), c.answer, c.source].join(" ").toLowerCase();
+        const haystack = [c.subtopic, ...(c.tags || []), c.question, ...(c.options || []), c.answer, c.source].join(" ").toLowerCase();
         if (!haystack.includes(q)) return false;
       }
       return true;
@@ -1610,6 +1648,8 @@
       </header>
 
       <main class="container study-container">
+        <div class="tag-filter-strip" id="tagChips" hidden></div>
+
         <div class="filter-bar">
           <div class="filter-tabs" id="statusChips">
             <button class="filter-tab ${state.study.statusFilter === "all" ? "active" : ""}" data-filter="all" type="button" id="chipAll">Sve (0)</button>
@@ -1932,11 +1972,19 @@
         : "";
     const srcHtml = card.source ? `<div class="source-tag">${esc(card.source)}</div>` : "";
 
+    const allGroupTags = state.view === "group" ? getGroupTags() : [];
+    const cardTagsHtml = (card.tags || [])
+      .map((t) => {
+        const tCol = subtopicColor(t, allGroupTags.length ? allGroupTags : card.tags);
+        return `<span class="card-tag-pill"><span class="dot color-${tCol}"></span>${esc(t)}</span>`;
+      })
+      .join("");
+
     return `
       <article class="flashcard ${flipped ? "is-flipped" : ""} ${isCurrent ? "current-study-card" : ""}" data-id="${card.id}">
         <div class="card-header">
           <div class="card-meta">
-            <span class="dot color-${colorClass}"></span>
+            ${cardTagsHtml || `<span class="dot color-${colorClass}"></span>`}
             <span>${esc(card.subtopic || "Opšte")}</span>
             ${statusText}
           </div>
@@ -2039,7 +2087,42 @@
     if (state.view !== "group" || !state.group) return;
     const isOwner = Boolean(state.group.is_owner);
     const allCards = orderedCards();
-    const allSubtopics = getSubtopics(state.group.cards || []);
+    const allGroupTags = getGroupTags();
+    if (state.study.activeTag !== "all" && !allGroupTags.some((t) => t.toLowerCase() === state.study.activeTag.toLowerCase())) {
+      state.study.activeTag = "all";
+    }
+
+    // Tag filter strip (like template.html top-level group chips!)
+    const tagChipsEl = document.getElementById("tagChips");
+    if (allGroupTags.length > 0) {
+      tagChipsEl.hidden = false;
+      tagChipsEl.innerHTML = [
+        `<button type="button" class="tag-chip ${state.study.activeTag === "all" ? "active" : ""}" data-tag="all">Svi tagovi (${allCards.length})</button>`,
+        ...allGroupTags.map((t) => {
+          const count = allCards.filter((c) => cardHasTag(c, t)).length;
+          const tCol = subtopicColor(t, allGroupTags);
+          const isAct = state.study.activeTag !== "all" && state.study.activeTag.toLowerCase() === t.toLowerCase();
+          return `<button type="button" class="tag-chip ${isAct ? "active" : ""}" data-tag="${esc(t)}"><span class="dot color-${tCol}"></span>${esc(t)} (${count})</button>`;
+        }),
+      ].join("");
+      tagChipsEl.querySelectorAll(".tag-chip").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const chosen = btn.dataset.tag;
+          state.study.activeTag = chosen === state.study.activeTag && chosen !== "all" ? "all" : chosen;
+          state.study.subtopic = "all";
+          state.study.currentIndex = 0;
+          saveGroupPosition(state.group.id);
+          updateGroupView();
+        });
+      });
+    } else {
+      tagChipsEl.hidden = true;
+      tagChipsEl.innerHTML = "";
+    }
+
+    // Cards matching active tag (used for status tab counts & subtopic strip, like template.html)
+    const tagScopedCards = state.study.activeTag === "all" ? allCards : allCards.filter((c) => cardHasTag(c, state.study.activeTag));
+    const allSubtopics = getSubtopics(tagScopedCards);
 
     const searchWrap = document.getElementById("studySearchWrap");
     if (searchWrap) searchWrap.hidden = allCards.length <= 8 && !state.study.search;
@@ -2048,20 +2131,20 @@
     let review = 0;
     let due = 0;
     let unmarked = 0;
-    for (const c of allCards) {
+    for (const c of tagScopedCards) {
       if (c.status === "known") known++;
       else if (c.status === "review") review++;
       else unmarked++;
       if (isCardDue(c)) due++;
     }
 
-    document.getElementById("chipAll").textContent = `Sve (${allCards.length})`;
+    document.getElementById("chipAll").textContent = `Sve (${tagScopedCards.length})`;
     document.getElementById("chipDue").textContent = `Danas (${due})`;
     document.getElementById("chipReview").textContent = `Ponovi (${review})`;
     document.getElementById("chipKnown").textContent = `Znam (${known})`;
     document.getElementById("chipUnmarked").textContent = `Novo (${unmarked})`;
     document.getElementById("knownCountLabel").textContent =
-      `Naučeno ${known}/${allCards.length}${state.study.reversed ? " · Obrnuto" : ""}`;
+      `Naučeno ${known}/${tagScopedCards.length}${state.study.reversed ? " · Obrnuto" : ""}`;
 
     if (state.study.subtopic !== "all" && !allSubtopics.includes(state.study.subtopic)) {
       state.study.subtopic = "all";
@@ -2072,7 +2155,7 @@
       subChipsEl.innerHTML = [
         `<button type="button" class="subtab ${state.study.subtopic === "all" ? "active" : ""}" data-sub="all">Sve podteme</button>`,
         ...allSubtopics.map((s) => {
-          const count = allCards.filter((c) => (c.subtopic || "Opšte") === s).length;
+          const count = tagScopedCards.filter((c) => (c.subtopic || "Opšte") === s).length;
           return `<button type="button" class="subtab ${state.study.subtopic === s ? "active" : ""}" data-sub="${esc(s)}">${esc(s)} (${count})</button>`;
         }),
       ].join("");
@@ -2136,6 +2219,7 @@
       `;
       document.getElementById("clearFiltersBtn").addEventListener("click", () => {
         state.study.statusFilter = "all";
+        state.study.activeTag = "all";
         state.study.subtopic = "all";
         state.study.search = "";
         document.getElementById("searchInput").value = "";
@@ -2273,10 +2357,18 @@
   }
 
   // --- Card Create / Edit Modal ---
-  async function openCardModal(existing = null, defaultSubtopic = "") {
+  async function openCardModal(existing = null, defaultSubtopic = "", defaultTags = null) {
     const grp = state.group;
     const subtopics = getSubtopics(grp.cards || []);
     const initialSub = existing?.subtopic || defaultSubtopic || (state.study.subtopic !== "all" ? state.study.subtopic : "");
+    let availableTags = [...getGroupTags()];
+    let selectedTags = existing
+      ? [...(existing.tags || [])]
+      : Array.isArray(defaultTags)
+      ? [...defaultTags]
+      : state.study.activeTag !== "all"
+      ? [state.study.activeTag]
+      : [];
     let questionImage = existing?.question_image || "";
     let answerImage = existing?.answer_image || "";
     let uploading = false;
@@ -2306,6 +2398,15 @@
         `
             : ""
         }
+
+        <div class="form-group">
+          <label class="form-label">Tagovi (možeš izabrati više)</label>
+          <div class="tag-picker" id="cardTagPicker"></div>
+          <div class="tag-add-row">
+            <input class="form-input" id="newCardTagInput" maxlength="60" placeholder="Dodaj novi tag (npr. Virusi)…" />
+            <button type="button" class="btn" id="addCardTagBtn">${ic("plus", "ic ic-sm")} Dodaj</button>
+          </div>
+        </div>
 
         <div class="form-group">
           <label class="form-label">Podtema</label>
@@ -2364,6 +2465,57 @@
       (body) => {
         let addAnother = false;
         const err = body.querySelector("#cardErr");
+
+        function renderTagPicker() {
+          const picker = body.querySelector("#cardTagPicker");
+          if (!availableTags.length) {
+            picker.innerHTML = `<span class="form-hint" style="margin:0">Ova grupa još nema tagova — upiši ispod ako želiš dodati.</span>`;
+            return;
+          }
+          picker.innerHTML = availableTags
+            .map((t) => {
+              const isSel = selectedTags.some((x) => x.toLowerCase() === t.toLowerCase());
+              const tCol = subtopicColor(t, availableTags);
+              return `<button type="button" class="tag-chip ${isSel ? "active" : ""}" data-pick-tag="${esc(t)}"><span class="dot color-${tCol}"></span>${esc(t)}</button>`;
+            })
+            .join("");
+          picker.querySelectorAll("[data-pick-tag]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const tag = btn.dataset.pickTag;
+              const idx = selectedTags.findIndex((x) => x.toLowerCase() === tag.toLowerCase());
+              if (idx >= 0) selectedTags.splice(idx, 1);
+              else selectedTags.push(tag);
+              renderTagPicker();
+            });
+          });
+        }
+
+        function addTagFromInput() {
+          const inp = body.querySelector("#newCardTagInput");
+          const raw = inp.value.trim();
+          if (!raw) return;
+          for (const part of raw.replace(/,/g, ";").split(";")) {
+            const clean = part.trim().slice(0, 60);
+            if (!clean) continue;
+            if (!availableTags.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+              availableTags.push(clean);
+            }
+            if (!selectedTags.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+              selectedTags.push(clean);
+            }
+          }
+          inp.value = "";
+          renderTagPicker();
+        }
+
+        renderTagPicker();
+        body.querySelector("#addCardTagBtn").addEventListener("click", addTagFromInput);
+        body.querySelector("#newCardTagInput").addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            addTagFromInput();
+          }
+        });
 
         function syncPreview(side) {
           const isQ = side === "question";
@@ -2466,6 +2618,7 @@
             .filter(Boolean);
           const payload = {
             subtopic,
+            tags: selectedTags,
             question,
             question_image: questionImage,
             options,
@@ -2484,6 +2637,11 @@
               } else {
                 const idx = state.group.cards.findIndex((c) => c.id === existing.id);
                 if (idx >= 0) state.group.cards[idx] = updated;
+                selectedTags.forEach((t) => {
+                  if (!(state.group.tags || []).some((x) => x.toLowerCase() === t.toLowerCase())) {
+                    state.group.tags = [...(state.group.tags || []), t];
+                  }
+                });
                 toast("Sačuvano");
               }
               closeModal();
@@ -2491,9 +2649,14 @@
             } else {
               const created = await api(`/api/groups/${grp.id}/cards`, { method: "POST", body: payload });
               state.group.cards.push(created);
+              selectedTags.forEach((t) => {
+                if (!(state.group.tags || []).some((x) => x.toLowerCase() === t.toLowerCase())) {
+                  state.group.tags = [...(state.group.tags || []), t];
+                }
+              });
               toast("Kartica dodana");
               updateGroupView();
-              if (addAnother) openCardModal(null, subtopic);
+              if (addAnother) openCardModal(null, subtopic, selectedTags);
               else closeModal();
             }
           } catch (ex) {

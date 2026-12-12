@@ -797,10 +797,70 @@
     display: flex;
     gap: 0.35rem;
     overflow-x: auto;
-    margin-block-end: 0.95rem;
+    margin-block-end: 0.85rem;
     scrollbar-width: none;
   }
   .subtopic-strip::-webkit-scrollbar { display: none; }
+
+  .tag-filter-strip {
+    display: flex;
+    gap: 0.4rem;
+    overflow-x: auto;
+    margin-block-end: 0.65rem;
+    scrollbar-width: none;
+  }
+  .tag-filter-strip::-webkit-scrollbar { display: none; }
+
+  .tag-chip {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    padding: 0.32rem 0.72rem;
+    border-radius: 999px;
+    font-size: 0.81rem;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-variant-numeric: tabular-nums;
+    transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+  }
+
+  .tag-chip:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+  .tag-chip.active {
+    background: var(--primary);
+    color: var(--primary-text);
+    border-color: transparent;
+  }
+  .tag-chip.active .dot { background: currentColor; opacity: 0.85; }
+
+  .tag-picker {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-block-end: 0.5rem;
+  }
+
+  .tag-add-row {
+    display: flex;
+    gap: 0.4rem;
+  }
+  .tag-add-row input { flex: 1; min-inline-size: 0; }
+
+  .card-tag-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: 0.74rem;
+    font-weight: 550;
+    color: var(--text);
+    background: var(--surface-hover);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 0.08rem 0.5rem;
+  }
 
   .subtab {
     border: 1px solid var(--border);

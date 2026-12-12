@@ -186,8 +186,11 @@ class TemplateFlashcardHTMLParser(HTMLParser):
         if not self._in_card and tag == "article" and "flashcard" in classes:
             self._in_card = True
             self._card_depth = 1
-            sub = self._attr(attrs, "data-sub").strip() or self._attr(attrs, "data-group").strip() or db.DEFAULT_SUBTOPIC
-            self._cur = {"subtopic": sub, "question": "", "options": [], "answer": "", "source": ""}
+            sub = self._attr(attrs, "data-sub").strip() or db.DEFAULT_SUBTOPIC
+            raw_tags = self._attr(attrs, "data-tags").strip()
+            grp_attr = self._attr(attrs, "data-group").strip()
+            tags = db.normalize_tags(raw_tags) if raw_tags else ([grp_attr.capitalize()] if grp_attr else [])
+            self._cur = {"subtopic": sub, "tags": tags, "question": "", "options": [], "answer": "", "source": ""}
             return
 
         if not self._in_card:
@@ -334,11 +337,15 @@ def export_group_standalone_html(user_id: int, group: dict) -> str:
                 if c.get("source")
                 else ""
             )
+            tags_attr = ";".join(c.get("tags") or [])
+            tags_badges = "".join(
+                f'<span class="badge badge-tag">{html.escape(t)}</span>' for t in (c.get("tags") or [])
+            )
             cards_html_parts.append(
                 f"""
-      <article class="flashcard" data-id="c{c['id']}" data-sub="{html.escape(st)}">
+      <article class="flashcard" data-id="c{c['id']}" data-sub="{html.escape(st)}" data-tags="{html.escape(tags_attr)}">
         <div class="card-header">
-          <div class="badges"><span class="badge badge-sub">{html.escape(st)}</span></div>
+          <div class="badges">{tags_badges}<span class="badge badge-sub">{html.escape(st)}</span></div>
           <span class="card-num">#{num}</span>
         </div>
         <div class="card-face">
@@ -730,9 +737,11 @@ class AppHandler(BaseHTTPRequestHandler):
                     "subject": detail["subject_name"],
                     "group": detail["name"],
                     "description": detail["description"],
+                    "tags": detail.get("tags", []),
                     "cards": [
                         {
                             "subtopic": c["subtopic"],
+                            "tags": c.get("tags", []),
                             "question": c["question"],
                             "question_image_data": image_to_data_uri(detail["user_id"], c.get("question_image", "")),
                             "options": c["options"],
@@ -893,10 +902,11 @@ class AppHandler(BaseHTTPRequestHandler):
             name = str(data.get("name", "")).strip()
             description = str(data.get("description", "")).strip()
             is_public = bool(data.get("is_public", False))
+            tags = data.get("tags")
             if not name or len(name) > 120:
                 self._send_json({"error": "Group name is required (max 120 chars)"}, HTTPStatus.BAD_REQUEST)
                 return
-            grp = db.create_group(user["id"], int(m.group(1)), name, description[:400], is_public=is_public)
+            grp = db.create_group(user["id"], int(m.group(1)), name, description[:400], is_public=is_public, tags=tags)
             if not grp:
                 self._send_json({"error": "Subject not found"}, HTTPStatus.NOT_FOUND)
                 return
@@ -976,6 +986,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 source[:200],
                 question_image=question_image,
                 answer_image=answer_image,
+                tags=data.get("tags"),
             )
             if not card:
                 self._send_json({"error": "Group not found"}, HTTPStatus.NOT_FOUND)
@@ -1015,6 +1026,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 prepared_cards.append(
                     {
                         "subtopic": item.get("subtopic", db.DEFAULT_SUBTOPIC),
+                        "tags": item.get("tags"),
                         "question": item.get("question", ""),
                         "question_image": q_img,
                         "options": item.get("options") if isinstance(item.get("options"), list) else [],
@@ -1081,10 +1093,11 @@ class AppHandler(BaseHTTPRequestHandler):
             name = str(data.get("name", "")).strip()
             description = str(data.get("description", "")).strip()
             is_public = data.get("is_public") if isinstance(data.get("is_public"), bool) else None
+            tags = data.get("tags") if "tags" in data else None
             if not name or len(name) > 120:
                 self._send_json({"error": "Group name is required"}, HTTPStatus.BAD_REQUEST)
                 return
-            updated = db.update_group(user["id"], int(m.group(1)), name, description[:400], is_public=is_public)
+            updated = db.update_group(user["id"], int(m.group(1)), name, description[:400], is_public=is_public, tags=tags)
             if not updated:
                 self._send_json({"error": "Group not found"}, HTTPStatus.NOT_FOUND)
                 return
@@ -1125,6 +1138,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 question_image=question_image,
                 answer_image=answer_image,
                 target_group_id=target_group_id,
+                tags=data.get("tags") if "tags" in data else None,
             )
             if not updated:
                 self._send_json({"error": "Card not found"}, HTTPStatus.NOT_FOUND)

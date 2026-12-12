@@ -74,6 +74,7 @@ def init_db() -> None:
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 name TEXT NOT NULL,
                 description TEXT NOT NULL DEFAULT '',
+                tags_json TEXT NOT NULL DEFAULT '[]',
                 is_public INTEGER NOT NULL DEFAULT 0,
                 last_studied_at TEXT,
                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -87,6 +88,7 @@ def init_db() -> None:
                 group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 subtopic TEXT NOT NULL DEFAULT 'Opšte',
+                tags_json TEXT NOT NULL DEFAULT '[]',
                 question TEXT NOT NULL DEFAULT '',
                 question_image TEXT NOT NULL DEFAULT '',
                 options_json TEXT NOT NULL DEFAULT '[]',
@@ -129,6 +131,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE flashcards ADD COLUMN question_image TEXT NOT NULL DEFAULT ''")
         if "answer_image" not in card_cols:
             conn.execute("ALTER TABLE flashcards ADD COLUMN answer_image TEXT NOT NULL DEFAULT ''")
+        if "tags_json" not in card_cols:
+            conn.execute("ALTER TABLE flashcards ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'")
 
         subj_cols = {row["name"] for row in conn.execute("PRAGMA table_info(subjects)").fetchall()}
         if "is_public" not in subj_cols:
@@ -137,6 +141,8 @@ def init_db() -> None:
         grp_cols = {row["name"] for row in conn.execute("PRAGMA table_info(groups)").fetchall()}
         if "is_public" not in grp_cols:
             conn.execute("ALTER TABLE groups ADD COLUMN is_public INTEGER NOT NULL DEFAULT 0")
+        if "tags_json" not in grp_cols:
+            conn.execute("ALTER TABLE groups ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'")
 
         cp_cols = {row["name"] for row in conn.execute("PRAGMA table_info(card_progress)").fetchall()}
         if "interval_days" not in cp_cols:
@@ -266,6 +272,54 @@ def delete_session(token: str) -> None:
         return
     with get_conn() as conn:
         conn.execute("DELETE FROM sessions WHERE token_hash = ?", (hash_token(token),))
+
+
+def normalize_tags(raw, max_items: int = 30) -> list[str]:
+    """Accept a list of strings or ';'/',' separated string and return deduplicated clean tags."""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        parts = [p.strip() for p in raw.replace(",", ";").split(";")]
+    elif isinstance(raw, list):
+        parts = [str(p).strip() for p in raw]
+    else:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for p in parts:
+        if not p:
+            continue
+        p = p[:60]
+        key = p.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(p)
+        if len(out) >= max_items:
+            break
+    return out
+
+
+def _parse_tags_json(raw: str | None) -> list[str]:
+    try:
+        parsed = json.loads(raw or "[]")
+        return normalize_tags(parsed) if isinstance(parsed, list) else []
+    except Exception:
+        return []
+
+
+def _merge_group_tags(conn: sqlite3.Connection, group_id: int, extra_tags: list[str]) -> None:
+    if not extra_tags:
+        return
+    row = conn.execute("SELECT tags_json FROM groups WHERE id = ?", (group_id,)).fetchone()
+    if not row:
+        return
+    current = _parse_tags_json(row["tags_json"])
+    merged = normalize_tags(current + extra_tags, max_items=40)
+    if merged != current:
+        conn.execute(
+            "UPDATE groups SET tags_json = ? WHERE id = ?",
+            (json.dumps(merged, ensure_ascii=False), group_id),
+        )
 
 
 def _record_group_activity(conn: sqlite3.Connection, user_id: int, group_id: int, now: str) -> None:
@@ -465,13 +519,14 @@ def search_cards(user_id: int, query: str, limit: int = 40) -> list[dict]:
                 f.question LIKE ? COLLATE NOCASE
                 OR f.answer LIKE ? COLLATE NOCASE
                 OR f.subtopic LIKE ? COLLATE NOCASE
+                OR f.tags_json LIKE ? COLLATE NOCASE
                 OR f.source LIKE ? COLLATE NOCASE
                 OR f.options_json LIKE ? COLLATE NOCASE
               )
             ORDER BY is_owner DESC, f.updated_at DESC, f.id DESC
             LIMIT ?
             """,
-            (user_id, user_id, user_id, q, q, q, q, q, limit),
+            (user_id, user_id, user_id, q, q, q, q, q, q, limit),
         ).fetchall()
         out = []
         for r in rows:
@@ -501,7 +556,7 @@ def get_study_queue(user_id: int, mode: str = "review", subject_id: int | None =
         rows = conn.execute(
             f"""
             SELECT
-                f.id, f.group_id, f.user_id, f.subtopic, f.question, f.question_image,
+                f.id, f.group_id, f.user_id, f.subtopic, f.tags_json, f.question, f.question_image,
                 f.options_json, f.answer, f.answer_image, f.source,
                 COALESCE(cp.status, 'unmarked') AS status,
                 COALESCE(cp.interval_days, 0) AS interval_days,
@@ -678,6 +733,7 @@ def get_subject_detail(user_id: int, subject_id: int) -> dict | None:
                 g.subject_id,
                 g.name,
                 g.description,
+                g.tags_json,
                 g.is_public,
                 g.last_studied_at,
                 g.created_at,
@@ -704,6 +760,7 @@ def get_subject_detail(user_id: int, subject_id: int) -> dict | None:
         data["groups"] = []
         for r in groups:
             gd = dict(r)
+            gd["tags"] = _parse_tags_json(gd.pop("tags_json", "[]"))
             gd["is_public"] = bool(gd["is_public"])
             gd["effective_public"] = bool(gd["is_public"] or data["is_public"])
             data["groups"].append(gd)
@@ -718,8 +775,10 @@ def create_group(
     name: str,
     description: str = "",
     is_public: bool = False,
+    tags: list[str] | str | None = None,
 ) -> dict | None:
     now = utc_now()
+    clean_tags = normalize_tags(tags, max_items=40)
     with get_conn() as conn:
         subj = conn.execute(
             "SELECT id FROM subjects WHERE id = ? AND user_id = ?",
@@ -729,17 +788,18 @@ def create_group(
             return None
         cur = conn.execute(
             """
-            INSERT INTO groups (subject_id, user_id, name, description, is_public, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO groups (subject_id, user_id, name, description, tags_json, is_public, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (subject_id, user_id, name, description, 1 if is_public else 0, now, now),
+            (subject_id, user_id, name, description, json.dumps(clean_tags, ensure_ascii=False), 1 if is_public else 0, now, now),
         )
         conn.execute("UPDATE subjects SET updated_at = ? WHERE id = ?", (now, subject_id))
         row = conn.execute(
-            "SELECT id, subject_id, name, description, is_public, last_studied_at, created_at, updated_at FROM groups WHERE id = ?",
+            "SELECT id, subject_id, name, description, tags_json, is_public, last_studied_at, created_at, updated_at FROM groups WHERE id = ?",
             (cur.lastrowid,),
         ).fetchone()
         d = dict(row)
+        d["tags"] = _parse_tags_json(d.pop("tags_json", "[]"))
         d["is_public"] = bool(d["is_public"])
         return d
 
@@ -750,29 +810,36 @@ def update_group(
     name: str,
     description: str = "",
     is_public: bool | None = None,
+    tags: list[str] | str | None = None,
 ) -> dict | None:
     now = utc_now()
     with get_conn() as conn:
         existing = conn.execute(
-            "SELECT is_public FROM groups WHERE id = ? AND user_id = ?",
+            "SELECT is_public, tags_json FROM groups WHERE id = ? AND user_id = ?",
             (group_id, user_id),
         ).fetchone()
         if not existing:
             return None
         pub = existing["is_public"] if is_public is None else (1 if is_public else 0)
+        tags_str = (
+            existing["tags_json"]
+            if tags is None
+            else json.dumps(normalize_tags(tags, max_items=40), ensure_ascii=False)
+        )
         conn.execute(
             """
             UPDATE groups
-            SET name = ?, description = ?, is_public = ?, updated_at = ?
+            SET name = ?, description = ?, tags_json = ?, is_public = ?, updated_at = ?
             WHERE id = ? AND user_id = ?
             """,
-            (name, description, pub, now, group_id, user_id),
+            (name, description, tags_str, pub, now, group_id, user_id),
         )
         row = conn.execute(
-            "SELECT id, subject_id, name, description, is_public, last_studied_at, created_at, updated_at FROM groups WHERE id = ?",
+            "SELECT id, subject_id, name, description, tags_json, is_public, last_studied_at, created_at, updated_at FROM groups WHERE id = ?",
             (group_id,),
         ).fetchone()
         d = dict(row)
+        d["tags"] = _parse_tags_json(d.pop("tags_json", "[]"))
         d["is_public"] = bool(d["is_public"])
         return d
 
@@ -835,6 +902,7 @@ def _deserialize_card(row: sqlite3.Row) -> dict:
         d["options"] = [str(o) for o in opts if str(o).strip()] if isinstance(opts, list) else []
     except Exception:
         d["options"] = []
+    d["tags"] = _parse_tags_json(d.pop("tags_json", "[]"))
     return d
 
 
@@ -844,7 +912,7 @@ def get_group_detail(user_id: int, group_id: int, touch_studied: bool = True) ->
         group = conn.execute(
             """
             SELECT
-                g.id, g.subject_id, g.user_id, g.name, g.description, g.is_public,
+                g.id, g.subject_id, g.user_id, g.name, g.description, g.tags_json, g.is_public,
                 g.last_studied_at, g.created_at, g.updated_at,
                 s.name AS subject_name, s.color AS subject_color, s.is_public AS subject_is_public,
                 u.username AS owner_username
@@ -871,7 +939,7 @@ def get_group_detail(user_id: int, group_id: int, touch_studied: bool = True) ->
         cards = conn.execute(
             """
             SELECT
-                f.id, f.group_id, f.subtopic, f.question, f.question_image, f.options_json,
+                f.id, f.group_id, f.subtopic, f.tags_json, f.question, f.question_image, f.options_json,
                 f.answer, f.answer_image, f.source,
                 COALESCE(cp.status, 'unmarked') AS status,
                 COALESCE(cp.interval_days, 0) AS interval_days,
@@ -887,11 +955,16 @@ def get_group_detail(user_id: int, group_id: int, touch_studied: bool = True) ->
         ).fetchall()
 
         data = dict(group)
+        data["tags"] = _parse_tags_json(data.pop("tags_json", "[]"))
         data["is_owner"] = is_owner
         data["is_public"] = bool(data["is_public"])
         data["subject_is_public"] = bool(data["subject_is_public"])
         data["effective_public"] = effective_public
         data["cards"] = [_deserialize_card(r) for r in cards]
+        # Ensure all tags used on cards also appear in group.tags
+        all_card_tags = [t for c in data["cards"] for t in c["tags"]]
+        if all_card_tags:
+            data["tags"] = normalize_tags(data["tags"] + all_card_tags, max_items=40)
         return data
 
 
@@ -957,10 +1030,11 @@ def clone_subject(user_id: int, source_subject_id: int, uploads_root: Path) -> d
         gdetail = get_group_detail(user_id, grp["id"], touch_studied=False)
         if not gdetail:
             continue
-        new_grp = create_group(user_id, new_subj["id"], gdetail["name"], gdetail["description"], is_public=False)
+        new_grp = create_group(user_id, new_subj["id"], gdetail["name"], gdetail["description"], is_public=False, tags=gdetail["tags"])
         cards_payload = [
             {
                 "subtopic": c["subtopic"],
+                "tags": c["tags"],
                 "question": c["question"],
                 "question_image": _copy_image_for_user(c["question_image"], user_id, uploads_root),
                 "options": c["options"],
@@ -991,12 +1065,13 @@ def clone_group(user_id: int, source_group_id: int, target_subject_id: int | Non
             created_subj = create_subject(user_id, gdetail["subject_name"], "", gdetail["subject_color"], is_public=False)
             target_subject_id = created_subj["id"]
 
-    new_grp = create_group(user_id, target_subject_id, gdetail["name"], gdetail["description"], is_public=False)
+    new_grp = create_group(user_id, target_subject_id, gdetail["name"], gdetail["description"], is_public=False, tags=gdetail["tags"])
     if not new_grp:
         return None
     cards_payload = [
         {
             "subtopic": c["subtopic"],
+            "tags": c["tags"],
             "question": c["question"],
             "question_image": _copy_image_for_user(c["question_image"], user_id, uploads_root),
             "options": c["options"],
@@ -1023,10 +1098,12 @@ def create_card(
     source: str = "",
     question_image: str = "",
     answer_image: str = "",
+    tags: list[str] | str | None = None,
 ) -> dict | None:
     now = utc_now()
     subtopic = subtopic.strip() or DEFAULT_SUBTOPIC
     clean_options = [str(o).strip() for o in (options or []) if str(o).strip()]
+    clean_tags = normalize_tags(tags, max_items=12)
     with get_conn() as conn:
         grp = conn.execute(
             "SELECT id, subject_id FROM groups WHERE id = ? AND user_id = ?",
@@ -1041,14 +1118,15 @@ def create_card(
         cur = conn.execute(
             """
             INSERT INTO flashcards (
-                group_id, user_id, subtopic, question, question_image, options_json, answer, answer_image, source, sort_order, created_at, updated_at
+                group_id, user_id, subtopic, tags_json, question, question_image, options_json, answer, answer_image, source, sort_order, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 group_id,
                 user_id,
                 subtopic,
+                json.dumps(clean_tags, ensure_ascii=False),
                 question,
                 question_image.strip(),
                 json.dumps(clean_options, ensure_ascii=False),
@@ -1060,11 +1138,12 @@ def create_card(
                 now,
             ),
         )
+        _merge_group_tags(conn, group_id, clean_tags)
         conn.execute("UPDATE groups SET updated_at = ? WHERE id = ?", (now, group_id))
         conn.execute("UPDATE subjects SET updated_at = ? WHERE id = ?", (now, grp["subject_id"]))
         row = conn.execute(
             """
-            SELECT id, group_id, subtopic, question, question_image, options_json, answer, answer_image, source,
+            SELECT id, group_id, subtopic, tags_json, question, question_image, options_json, answer, answer_image, source,
                    'unmarked' AS status, 0 AS interval_days, 0 AS streak, NULL AS next_review_at,
                    sort_order, created_at, updated_at
             FROM flashcards WHERE id = ?
@@ -1089,6 +1168,7 @@ def bulk_create_cards(user_id: int, group_id: int, cards: list[dict]) -> list[di
         ).fetchone()[0]
 
         created_ids = []
+        all_added_tags: list[str] = []
         for idx, item in enumerate(cards, start=1):
             question = str(item.get("question", "")).strip()
             question_image = str(item.get("question_image", "")).strip()
@@ -1097,20 +1177,23 @@ def bulk_create_cards(user_id: int, group_id: int, cards: list[dict]) -> list[di
             if (not question and not question_image) or (not answer and not answer_image):
                 continue
             subtopic = str(item.get("subtopic", "")).strip() or DEFAULT_SUBTOPIC
+            clean_tags = normalize_tags(item.get("tags"), max_items=12)
+            all_added_tags.extend(clean_tags)
             source = str(item.get("source", "")).strip()
             raw_opts = item.get("options") or []
             clean_opts = [str(o).strip() for o in raw_opts if str(o).strip()] if isinstance(raw_opts, list) else []
             cur = conn.execute(
                 """
                 INSERT INTO flashcards (
-                    group_id, user_id, subtopic, question, question_image, options_json, answer, answer_image, source, sort_order, created_at, updated_at
+                    group_id, user_id, subtopic, tags_json, question, question_image, options_json, answer, answer_image, source, sort_order, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     group_id,
                     user_id,
                     subtopic,
+                    json.dumps(clean_tags, ensure_ascii=False),
                     question,
                     question_image,
                     json.dumps(clean_opts, ensure_ascii=False),
@@ -1125,12 +1208,13 @@ def bulk_create_cards(user_id: int, group_id: int, cards: list[dict]) -> list[di
             created_ids.append(cur.lastrowid)
 
         if created_ids:
+            _merge_group_tags(conn, group_id, all_added_tags)
             conn.execute("UPDATE groups SET updated_at = ? WHERE id = ?", (now, group_id))
             conn.execute("UPDATE subjects SET updated_at = ? WHERE id = ?", (now, grp["subject_id"]))
             placeholders = ",".join("?" for _ in created_ids)
             rows = conn.execute(
                 f"""
-                SELECT id, group_id, subtopic, question, question_image, options_json, answer, answer_image, source,
+                SELECT id, group_id, subtopic, tags_json, question, question_image, options_json, answer, answer_image, source,
                        'unmarked' AS status, 0 AS interval_days, 0 AS streak, NULL AS next_review_at,
                        sort_order, created_at, updated_at
                 FROM flashcards WHERE id IN ({placeholders}) ORDER BY sort_order ASC, id ASC
@@ -1152,6 +1236,7 @@ def update_card(
     question_image: str = "",
     answer_image: str = "",
     target_group_id: int | None = None,
+    tags: list[str] | str | None = None,
 ) -> tuple[dict | None, list[str]]:
     now = utc_now()
     subtopic = subtopic.strip() or DEFAULT_SUBTOPIC
@@ -1160,7 +1245,7 @@ def update_card(
     a_img = answer_image.strip()
     with get_conn() as conn:
         prev = conn.execute(
-            "SELECT group_id, question_image, answer_image FROM flashcards WHERE id = ? AND user_id = ?",
+            "SELECT group_id, tags_json, question_image, answer_image FROM flashcards WHERE id = ? AND user_id = ?",
             (card_id, user_id),
         ).fetchone()
         if not prev:
@@ -1176,6 +1261,8 @@ def update_card(
                 return None, []
             new_group_id = target_group_id
 
+        clean_tags = _parse_tags_json(prev["tags_json"]) if tags is None else normalize_tags(tags, max_items=12)
+
         removed_images: list[str] = []
         if prev["question_image"] and prev["question_image"] != q_img:
             removed_images.append(prev["question_image"])
@@ -1185,13 +1272,14 @@ def update_card(
         conn.execute(
             """
             UPDATE flashcards
-            SET group_id = ?, subtopic = ?, question = ?, question_image = ?, options_json = ?,
+            SET group_id = ?, subtopic = ?, tags_json = ?, question = ?, question_image = ?, options_json = ?,
                 answer = ?, answer_image = ?, source = ?, updated_at = ?
             WHERE id = ? AND user_id = ?
             """,
             (
                 new_group_id,
                 subtopic,
+                json.dumps(clean_tags, ensure_ascii=False),
                 question,
                 q_img,
                 json.dumps(clean_options, ensure_ascii=False),
@@ -1203,9 +1291,10 @@ def update_card(
                 user_id,
             ),
         )
+        _merge_group_tags(conn, new_group_id, clean_tags)
         row = conn.execute(
             """
-            SELECT f.id, f.group_id, f.subtopic, f.question, f.question_image, f.options_json,
+            SELECT f.id, f.group_id, f.subtopic, f.tags_json, f.question, f.question_image, f.options_json,
                    f.answer, f.answer_image, f.source, COALESCE(cp.status, 'unmarked') AS status,
                    COALESCE(cp.interval_days, 0) AS interval_days,
                    COALESCE(cp.streak, 0) AS streak,
