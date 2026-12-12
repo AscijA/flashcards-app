@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Copy, Upload } from "lucide-react";
 import Dialog from "./Dialog";
 import { api, COLORS, copyToClipboard, uploadApkgFile } from "../lib/api";
@@ -677,29 +677,125 @@ export function SubtopicModal({ open, onClose, groupId, subtopics = [], onSaved,
 
 export function LightboxModal({ src, onClose }) {
   const [zoom, setZoom] = useState(1);
+  const [dragging, setDragging] = useState(false);
+  const stageRef = useRef(null);
+  const dragRef = useRef({ active: false, startX: 0, startY: 0, scrollLeft: 0, scrollTop: 0 });
+
   useEffect(() => {
-    if (src) setZoom(1);
+    if (src) {
+      setZoom(1);
+      setDragging(false);
+    }
   }, [src]);
+
+  const applyZoom = (nextZoom, focusRatioX = null, focusRatioY = null) => {
+    const el = stageRef.current;
+    let rx = focusRatioX;
+    let ry = focusRatioY;
+    if (el && (rx === null || ry === null)) {
+      rx = el.scrollWidth ? (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth : 0.5;
+      ry = el.scrollHeight ? (el.scrollTop + el.clientHeight / 2) / el.scrollHeight : 0.5;
+    }
+    setZoom(nextZoom);
+    requestAnimationFrame(() => {
+      const stage = stageRef.current;
+      if (!stage) return;
+      if (nextZoom === 1) {
+        stage.scrollLeft = 0;
+        stage.scrollTop = 0;
+      } else {
+        stage.scrollLeft = Math.max(0, (rx ?? 0.5) * stage.scrollWidth - stage.clientWidth / 2);
+        stage.scrollTop = Math.max(0, (ry ?? 0.5) * stage.scrollHeight - stage.clientHeight / 2);
+      }
+    });
+  };
+
+  const onPointerDown = (e) => {
+    if (zoom <= 1) return;
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    const el = stageRef.current;
+    if (!el) return;
+    el.setPointerCapture?.(e.pointerId);
+    dragRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      scrollLeft: el.scrollLeft,
+      scrollTop: el.scrollTop,
+    };
+    setDragging(true);
+  };
+
+  const onPointerMove = (e) => {
+    const d = dragRef.current;
+    if (!d.active) return;
+    const el = stageRef.current;
+    if (!el) return;
+    el.scrollLeft = d.scrollLeft - (e.clientX - d.startX);
+    el.scrollTop = d.scrollTop - (e.clientY - d.startY);
+  };
+
+  const onPointerUp = (e) => {
+    if (!dragRef.current.active) return;
+    dragRef.current.active = false;
+    setDragging(false);
+    stageRef.current?.releasePointerCapture?.(e.pointerId);
+  };
+
+  const onDoubleClick = (e) => {
+    const el = stageRef.current;
+    if (zoom > 1) {
+      applyZoom(1);
+      return;
+    }
+    if (!el) {
+      applyZoom(2);
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    const rx = Math.max(0, Math.min(1, (e.clientX - r.left + el.scrollLeft) / (el.scrollWidth || 1)));
+    const ry = Math.max(0, Math.min(1, (e.clientY - r.top + el.scrollTop) / (el.scrollHeight || 1)));
+    applyZoom(2, rx, ry);
+  };
 
   return (
     <Dialog open={Boolean(src)} title="Pregled slike" onClose={onClose} lightbox>
       <div className="lightbox-toolbar">
-        <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>Uvećanje za detalje preparata</span>
+        <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
+          {zoom > 1
+            ? "Povuci sliku za pomjeranje fokusa (dupli klik za 1×)"
+            : "Odaberi uvećanje ili dupli klik na sliku"}
+        </span>
         <div style={{ display: "flex", gap: "0.3rem" }}>
-          {[1, 2, 3].map((z) => (
+          {[1, 2, 3, 4].map((z) => (
             <button
               key={z}
               type="button"
               className={`btn${zoom === z ? " primary" : ""}`}
-              onClick={() => setZoom(z)}
+              onClick={() => applyZoom(z)}
             >
               {z}×
             </button>
           ))}
         </div>
       </div>
-      <div className="lightbox-stage">
-        {src && <img src={src} alt="Uvećana slika" className={`lightbox-img${zoom > 1 ? ` zoom-${zoom}` : ""}`} />}
+      <div
+        ref={stageRef}
+        className={`lightbox-stage${zoom > 1 ? " is-zoomed" : ""}${dragging ? " is-dragging" : ""}`}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onDoubleClick={onDoubleClick}
+      >
+        {src && (
+          <img
+            src={src}
+            alt="Uvećana slika"
+            draggable={false}
+            className={`lightbox-img${zoom > 1 ? ` zoom-${zoom}` : ""}`}
+          />
+        )}
       </div>
     </Dialog>
   );
