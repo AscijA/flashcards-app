@@ -28,6 +28,8 @@ import db
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 UPLOADS_DIR = db.DB_PATH.parent / "uploads"
+mimetypes.add_type("application/manifest+json", ".webmanifest")
+mimetypes.add_type("image/svg+xml", ".svg")
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8080"))
 ALLOW_REGISTRATION = os.environ.get("ALLOW_REGISTRATION", "true").lower() in {"1", "true", "yes", "on"}
@@ -83,6 +85,30 @@ def cleanup_orphan_images(user_id: int, image_urls: list[str]) -> None:
                 fpath.unlink()
             except OSError:
                 pass
+
+
+def decode_data_uri_to_upload(user_id: int, data_uri: str) -> str:
+    """Save a validated data:image/...;base64,... string into the user's uploads folder."""
+    if not data_uri or not isinstance(data_uri, str):
+        return ""
+    m = re.match(r"^data:image/[a-zA-Z0-9+.-]+;base64,([A-Za-z0-9+/=\s]+)$", data_uri.strip())
+    if not m:
+        return ""
+    try:
+        raw = base64.b64decode(m.group(1), validate=True)
+    except Exception:
+        return ""
+    if not raw or len(raw) > MAX_IMAGE_BYTES:
+        return ""
+    detected = detect_image_type(raw)
+    if not detected:
+        return ""
+    ext, _ = detected
+    filename = f"{secrets.token_hex(16)}{ext}"
+    user_dir = UPLOADS_DIR / str(user_id)
+    user_dir.mkdir(parents=True, exist_ok=True)
+    (user_dir / filename).write_bytes(raw)
+    return f"/api/uploads/{user_id}/{filename}"
 
 
 def image_to_data_uri(user_id: int, image_url: str) -> str:
@@ -160,7 +186,7 @@ class TemplateFlashcardHTMLParser(HTMLParser):
         if not self._in_card and tag == "article" and "flashcard" in classes:
             self._in_card = True
             self._card_depth = 1
-            sub = self._attr(attrs, "data-sub").strip() or self._attr(attrs, "data-group").strip() or "General"
+            sub = self._attr(attrs, "data-sub").strip() or self._attr(attrs, "data-group").strip() or db.DEFAULT_SUBTOPIC
             self._cur = {"subtopic": sub, "question": "", "options": [], "answer": "", "source": ""}
             return
 
@@ -279,14 +305,14 @@ def export_group_standalone_html(user_id: int, group: dict) -> str:
     title = f"{group['subject_name']} — {group['name']}"
     subtopics: list[str] = []
     for c in cards:
-        st = c["subtopic"] or "General"
+        st = c["subtopic"] or db.DEFAULT_SUBTOPIC
         if st not in subtopics:
             subtopics.append(st)
 
     cards_html_parts: list[str] = []
     num = 0
     for st in subtopics:
-        st_cards = [c for c in cards if (c["subtopic"] or "General") == st]
+        st_cards = [c for c in cards if (c["subtopic"] or db.DEFAULT_SUBTOPIC) == st]
         cards_html_parts.append(
             f'<h2 class="group-heading" data-heading-sub="{html.escape(st)}">'
             f'<span>{html.escape(st)}</span><span>{len(st_cards)}</span></h2>'
@@ -609,6 +635,34 @@ class AppHandler(BaseHTTPRequestHandler):
             self._send_json(db.get_dashboard(user["id"]))
             return
 
+        if path == "/api/groups":
+            user = self._require_auth()
+            if not user:
+                return
+            self._send_json({"groups": db.list_user_groups(user["id"])})
+            return
+
+        if path == "/api/search":
+            user = self._require_auth()
+            if not user:
+                return
+            q = (parse_qs(parsed.query).get("q") or [""])[0].strip()
+            if len(q) < 2:
+                self._send_json({"results": []})
+                return
+            self._send_json({"results": db.search_cards(user["id"], q)})
+            return
+
+        if path in {"/api/study/review", "/api/study/due"}:
+            user = self._require_auth()
+            if not user:
+                return
+            mode = "due" if path.endswith("/due") else "review"
+            raw_sid = (parse_qs(parsed.query).get("subject_id") or [""])[0].strip()
+            subject_id = int(raw_sid) if raw_sid.isdigit() else None
+            self._send_json(db.get_study_queue(user["id"], mode=mode, subject_id=subject_id))
+            return
+
         m = re.fullmatch(r"/api/subjects/(\d+)", path)
         if m:
             user = self._require_auth()
@@ -680,8 +734,10 @@ class AppHandler(BaseHTTPRequestHandler):
                         {
                             "subtopic": c["subtopic"],
                             "question": c["question"],
+                            "question_image_data": image_to_data_uri(detail["user_id"], c.get("question_image", "")),
                             "options": c["options"],
                             "answer": c["answer"],
+                            "answer_image_data": image_to_data_uri(detail["user_id"], c.get("answer_image", "")),
                             "source": c["source"],
                         }
                         for c in detail["cards"]
@@ -698,6 +754,16 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path.startswith("/api/"):
             self._send_json({"error": "Endpoint not found"}, HTTPStatus.NOT_FOUND)
+            return
+
+        if path in {"/favicon.ico", "/favicon.svg", "/manifest.webmanifest", "/apple-touch-icon.png"}:
+            mapped = {
+                "/favicon.ico": "favicon.svg",
+                "/favicon.svg": "favicon.svg",
+                "/manifest.webmanifest": "manifest.webmanifest",
+                "/apple-touch-icon.png": "icon-192.png",
+            }[path]
+            self._serve_static(mapped)
             return
 
         if path.startswith("/static/"):
@@ -891,14 +957,14 @@ class AppHandler(BaseHTTPRequestHandler):
             question_image = validate_user_image_url(user["id"], str(data.get("question_image", "")))
             answer = str(data.get("answer", "")).strip()
             answer_image = validate_user_image_url(user["id"], str(data.get("answer_image", "")))
-            subtopic = str(data.get("subtopic", "")).strip() or "General"
+            subtopic = str(data.get("subtopic", "")).strip() or db.DEFAULT_SUBTOPIC
             source = str(data.get("source", "")).strip()
             options = data.get("options") if isinstance(data.get("options"), list) else []
             if not question and not question_image:
-                self._send_json({"error": "Front side needs text, an image, or both"}, HTTPStatus.BAD_REQUEST)
+                self._send_json({"error": "Prednja strana mora imati tekst, sliku ili oboje"}, HTTPStatus.BAD_REQUEST)
                 return
             if not answer and not answer_image:
-                self._send_json({"error": "Back side needs text, an image, or both"}, HTTPStatus.BAD_REQUEST)
+                self._send_json({"error": "Zadnja strana mora imati tekst, sliku ili oboje"}, HTTPStatus.BAD_REQUEST)
                 return
             card = db.create_card(
                 user["id"],
@@ -934,9 +1000,30 @@ class AppHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": "Provide 'cards' array or 'html' string"}, HTTPStatus.BAD_REQUEST)
                 return
             if not cards_in:
-                self._send_json({"error": "No valid flashcards found to import"}, HTTPStatus.BAD_REQUEST)
+                self._send_json({"error": "Nisu pronađene ispravne kartice za uvoz"}, HTTPStatus.BAD_REQUEST)
                 return
-            created = db.bulk_create_cards(user["id"], int(m.group(1)), cards_in[:1000])
+            prepared_cards = []
+            for item in cards_in[:1000]:
+                if not isinstance(item, dict):
+                    continue
+                q_img = validate_user_image_url(user["id"], str(item.get("question_image", "")))
+                if not q_img and item.get("question_image_data"):
+                    q_img = decode_data_uri_to_upload(user["id"], str(item.get("question_image_data", "")))
+                a_img = validate_user_image_url(user["id"], str(item.get("answer_image", "")))
+                if not a_img and item.get("answer_image_data"):
+                    a_img = decode_data_uri_to_upload(user["id"], str(item.get("answer_image_data", "")))
+                prepared_cards.append(
+                    {
+                        "subtopic": item.get("subtopic", db.DEFAULT_SUBTOPIC),
+                        "question": item.get("question", ""),
+                        "question_image": q_img,
+                        "options": item.get("options") if isinstance(item.get("options"), list) else [],
+                        "answer": item.get("answer", ""),
+                        "answer_image": a_img,
+                        "source": item.get("source", ""),
+                    }
+                )
+            created = db.bulk_create_cards(user["id"], int(m.group(1)), prepared_cards)
             if created is None:
                 self._send_json({"error": "Group not found"}, HTTPStatus.NOT_FOUND)
                 return
@@ -1016,14 +1103,16 @@ class AppHandler(BaseHTTPRequestHandler):
             question_image = validate_user_image_url(user["id"], str(data.get("question_image", "")))
             answer = str(data.get("answer", "")).strip()
             answer_image = validate_user_image_url(user["id"], str(data.get("answer_image", "")))
-            subtopic = str(data.get("subtopic", "")).strip() or "General"
+            subtopic = str(data.get("subtopic", "")).strip() or db.DEFAULT_SUBTOPIC
             source = str(data.get("source", "")).strip()
             options = data.get("options") if isinstance(data.get("options"), list) else []
+            raw_gid = data.get("group_id")
+            target_group_id = int(raw_gid) if isinstance(raw_gid, int) or (isinstance(raw_gid, str) and raw_gid.isdigit()) else None
             if not question and not question_image:
-                self._send_json({"error": "Front side needs text, an image, or both"}, HTTPStatus.BAD_REQUEST)
+                self._send_json({"error": "Prednja strana mora imati tekst, sliku ili oboje"}, HTTPStatus.BAD_REQUEST)
                 return
             if not answer and not answer_image:
-                self._send_json({"error": "Back side needs text, an image, or both"}, HTTPStatus.BAD_REQUEST)
+                self._send_json({"error": "Zadnja strana mora imati tekst, sliku ili oboje"}, HTTPStatus.BAD_REQUEST)
                 return
             updated, removed_imgs = db.update_card(
                 user["id"],
@@ -1035,6 +1124,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 source[:200],
                 question_image=question_image,
                 answer_image=answer_image,
+                target_group_id=target_group_id,
             )
             if not updated:
                 self._send_json({"error": "Card not found"}, HTTPStatus.NOT_FOUND)
@@ -1080,6 +1170,26 @@ class AppHandler(BaseHTTPRequestHandler):
             self._send_json(updated)
             return
 
+        m = re.fullmatch(r"/api/groups/(\d+)/subtopics/rename", path)
+        if m:
+            user = self._require_auth()
+            if not user:
+                return
+            data = self._read_json()
+            if data is None:
+                return
+            old_name = str(data.get("old_name", "")).strip()
+            new_name = str(data.get("new_name", "")).strip()
+            if not old_name or not new_name:
+                self._send_json({"error": "Potrebni su stari i novi naziv podteme"}, HTTPStatus.BAD_REQUEST)
+                return
+            count = db.rename_subtopic(user["id"], int(m.group(1)), old_name, new_name)
+            if count is None:
+                self._send_json({"error": "Grupa nije pronađena"}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"updated": count, "old_name": old_name, "new_name": new_name})
+            return
+
         m = re.fullmatch(r"/api/cards/(\d+)/status", path)
         if m:
             user = self._require_auth()
@@ -1088,13 +1198,20 @@ class AppHandler(BaseHTTPRequestHandler):
             data = self._read_json()
             if data is None:
                 return
-            status = str(data.get("status", "")).strip()
-            if status not in db.VALID_STATUSES:
-                self._send_json({"error": "Status must be unmarked, known, or review"}, HTTPStatus.BAD_REQUEST)
+            rating = str(data.get("rating", "")).strip() or None
+            status = str(data.get("status", "")).strip() or None
+            if rating and rating not in db.VALID_RATINGS:
+                self._send_json({"error": "Neispravna ocjena"}, HTTPStatus.BAD_REQUEST)
                 return
-            updated = db.update_card_status(user["id"], int(m.group(1)), status)
+            if status and status not in db.VALID_STATUSES:
+                self._send_json({"error": "Neispravan status"}, HTTPStatus.BAD_REQUEST)
+                return
+            if not rating and not status:
+                self._send_json({"error": "Potreban je status ili ocjena"}, HTTPStatus.BAD_REQUEST)
+                return
+            updated = db.update_card_status(user["id"], int(m.group(1)), status=status, rating=rating)
             if not updated:
-                self._send_json({"error": "Card not found"}, HTTPStatus.NOT_FOUND)
+                self._send_json({"error": "Kartica nije pronađena"}, HTTPStatus.NOT_FOUND)
                 return
             self._send_json(updated)
             return

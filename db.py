@@ -13,10 +13,16 @@ SESSION_DAYS = int(os.environ.get("SESSION_DAYS", "30"))
 
 VALID_COLORS = {"primary", "fungi", "parasite", "warn", "rose", "cyan"}
 VALID_STATUSES = {"unmarked", "known", "review"}
+VALID_RATINGS = {"again", "good", "easy", "unmarked"}
+DEFAULT_SUBTOPIC = "Opšte"
 
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def utc_after_days(days: int) -> str:
+    return (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def get_conn() -> sqlite3.Connection:
@@ -80,7 +86,7 @@ def init_db() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                subtopic TEXT NOT NULL DEFAULT 'General',
+                subtopic TEXT NOT NULL DEFAULT 'Opšte',
                 question TEXT NOT NULL DEFAULT '',
                 question_image TEXT NOT NULL DEFAULT '',
                 options_json TEXT NOT NULL DEFAULT '[]',
@@ -99,10 +105,22 @@ def init_db() -> None:
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 card_id INTEGER NOT NULL REFERENCES flashcards(id) ON DELETE CASCADE,
                 status TEXT NOT NULL DEFAULT 'unmarked',
+                interval_days INTEGER NOT NULL DEFAULT 0,
+                streak INTEGER NOT NULL DEFAULT 0,
+                next_review_at TEXT,
                 updated_at TEXT NOT NULL DEFAULT (datetime('now')),
                 PRIMARY KEY (user_id, card_id)
             );
             CREATE INDEX IF NOT EXISTS idx_card_progress_card ON card_progress(card_id);
+            CREATE INDEX IF NOT EXISTS idx_card_progress_due ON card_progress(user_id, next_review_at);
+
+            CREATE TABLE IF NOT EXISTS group_activity (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+                last_studied_at TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (user_id, group_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_group_activity_user ON group_activity(user_id, last_studied_at);
             """
         )
 
@@ -121,13 +139,29 @@ def init_db() -> None:
         if "is_public" not in grp_cols:
             conn.execute("ALTER TABLE groups ADD COLUMN is_public INTEGER NOT NULL DEFAULT 0")
 
-        # Migrate legacy owner statuses from flashcards.status into card_progress
+        cp_cols = {row["name"] for row in conn.execute("PRAGMA table_info(card_progress)").fetchall()}
+        if "interval_days" not in cp_cols:
+            conn.execute("ALTER TABLE card_progress ADD COLUMN interval_days INTEGER NOT NULL DEFAULT 0")
+        if "streak" not in cp_cols:
+            conn.execute("ALTER TABLE card_progress ADD COLUMN streak INTEGER NOT NULL DEFAULT 0")
+        if "next_review_at" not in cp_cols:
+            conn.execute("ALTER TABLE card_progress ADD COLUMN next_review_at TEXT")
+
+        # Migrate legacy statuses and group study timestamps
         conn.execute(
             """
             INSERT OR IGNORE INTO card_progress (user_id, card_id, status, updated_at)
             SELECT user_id, id, status, updated_at
             FROM flashcards
             WHERE status IN ('known', 'review')
+            """
+        )
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO group_activity (user_id, group_id, last_studied_at)
+            SELECT user_id, id, last_studied_at
+            FROM groups
+            WHERE last_studied_at IS NOT NULL
             """
         )
 
@@ -234,9 +268,21 @@ def delete_session(token: str) -> None:
         conn.execute("DELETE FROM sessions WHERE token_hash = ?", (hash_token(token),))
 
 
+def _record_group_activity(conn: sqlite3.Connection, user_id: int, group_id: int, now: str) -> None:
+    conn.execute(
+        """
+        INSERT INTO group_activity (user_id, group_id, last_studied_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(user_id, group_id) DO UPDATE SET last_studied_at = excluded.last_studied_at
+        """,
+        (user_id, group_id, now),
+    )
+
+
 # --- Dashboard & Subject Operations ---
 
 def get_dashboard(user_id: int) -> dict:
+    now = utc_now()
     with get_conn() as conn:
         subjects = conn.execute(
             """
@@ -252,7 +298,9 @@ def get_dashboard(user_id: int) -> dict:
                 COUNT(DISTINCT CASE WHEN g.is_public = 1 THEN g.id END) AS public_group_count,
                 COUNT(f.id) AS card_count,
                 COALESCE(SUM(CASE WHEN COALESCE(cp.status, 'unmarked') = 'known' THEN 1 ELSE 0 END), 0) AS known_count,
-                COALESCE(SUM(CASE WHEN COALESCE(cp.status, 'unmarked') = 'review' THEN 1 ELSE 0 END), 0) AS review_count
+                COALESCE(SUM(CASE WHEN COALESCE(cp.status, 'unmarked') = 'review' THEN 1 ELSE 0 END), 0) AS review_count,
+                COALESCE(SUM(CASE WHEN COALESCE(cp.status, 'unmarked') = 'review'
+                    OR (cp.next_review_at IS NOT NULL AND cp.next_review_at <= ?) THEN 1 ELSE 0 END), 0) AS due_count
             FROM subjects s
             LEFT JOIN groups g ON g.subject_id = s.id
             LEFT JOIN flashcards f ON f.group_id = g.id
@@ -261,36 +309,40 @@ def get_dashboard(user_id: int) -> dict:
             GROUP BY s.id
             ORDER BY s.updated_at DESC, s.id DESC
             """,
-            (user_id, user_id),
+            (now, user_id, user_id),
         ).fetchall()
 
+        # Recent groups include both own groups AND shared public groups this user has studied!
         recent_groups = conn.execute(
             """
             SELECT
                 g.id,
                 g.subject_id,
+                g.user_id,
                 g.name,
                 g.description,
                 g.is_public,
-                g.last_studied_at,
-                g.updated_at,
+                COALESCE(ga.last_studied_at, g.last_studied_at, g.updated_at) AS activity_at,
                 s.name AS subject_name,
                 s.color AS subject_color,
                 s.is_public AS subject_is_public,
+                u.username AS owner_username,
                 COUNT(f.id) AS card_count,
                 COALESCE(SUM(CASE WHEN COALESCE(cp.status, 'unmarked') = 'known' THEN 1 ELSE 0 END), 0) AS known_count,
                 COALESCE(SUM(CASE WHEN COALESCE(cp.status, 'unmarked') = 'review' THEN 1 ELSE 0 END), 0) AS review_count,
                 COUNT(DISTINCT NULLIF(TRIM(f.subtopic), '')) AS subtopic_count
             FROM groups g
             JOIN subjects s ON s.id = g.subject_id
+            JOIN users u ON u.id = g.user_id
+            LEFT JOIN group_activity ga ON ga.group_id = g.id AND ga.user_id = ?
             LEFT JOIN flashcards f ON f.group_id = g.id
             LEFT JOIN card_progress cp ON cp.card_id = f.id AND cp.user_id = ?
-            WHERE g.user_id = ?
+            WHERE (g.user_id = ? OR (ga.user_id IS NOT NULL AND (g.is_public = 1 OR s.is_public = 1)))
             GROUP BY g.id
-            ORDER BY COALESCE(g.last_studied_at, g.updated_at) DESC, g.id DESC
+            ORDER BY activity_at DESC, g.id DESC
             LIMIT 6
             """,
-            (user_id, user_id),
+            (user_id, user_id, user_id),
         ).fetchall()
 
         shared_subjects = conn.execute(
@@ -326,12 +378,31 @@ def get_dashboard(user_id: int) -> dict:
                 (SELECT COUNT(*) FROM groups WHERE user_id = ?) AS total_groups,
                 COUNT(f.id) AS total_cards,
                 COALESCE(SUM(CASE WHEN COALESCE(cp.status, 'unmarked') = 'known' THEN 1 ELSE 0 END), 0) AS known_cards,
-                COALESCE(SUM(CASE WHEN COALESCE(cp.status, 'unmarked') = 'review' THEN 1 ELSE 0 END), 0) AS review_cards
+                (
+                    SELECT COUNT(*)
+                    FROM card_progress cp2
+                    JOIN flashcards f2 ON f2.id = cp2.card_id
+                    JOIN groups g2 ON g2.id = f2.group_id
+                    JOIN subjects s2 ON s2.id = g2.subject_id
+                    WHERE cp2.user_id = ?
+                      AND cp2.status = 'review'
+                      AND (f2.user_id = ? OR g2.is_public = 1 OR s2.is_public = 1)
+                ) AS review_cards,
+                (
+                    SELECT COUNT(*)
+                    FROM card_progress cp3
+                    JOIN flashcards f3 ON f3.id = cp3.card_id
+                    JOIN groups g3 ON g3.id = f3.group_id
+                    JOIN subjects s3 ON s3.id = g3.subject_id
+                    WHERE cp3.user_id = ?
+                      AND (cp3.status = 'review' OR (cp3.next_review_at IS NOT NULL AND cp3.next_review_at <= ?))
+                      AND (f3.user_id = ? OR g3.is_public = 1 OR s3.is_public = 1)
+                ) AS due_cards
             FROM flashcards f
             LEFT JOIN card_progress cp ON cp.card_id = f.id AND cp.user_id = ?
             WHERE f.user_id = ?
             """,
-            (user_id, user_id, user_id, user_id),
+            (user_id, user_id, user_id, user_id, user_id, now, user_id, user_id, user_id),
         ).fetchone()
 
         def _fmt_subj(r):
@@ -341,6 +412,7 @@ def get_dashboard(user_id: int) -> dict:
 
         def _fmt_grp(r):
             d = dict(r)
+            d["is_owner"] = d["user_id"] == user_id
             d["is_public"] = bool(d["is_public"] or d.get("subject_is_public"))
             return d
 
@@ -349,6 +421,129 @@ def get_dashboard(user_id: int) -> dict:
             "subjects": [_fmt_subj(r) for r in subjects],
             "recent_groups": [_fmt_grp(r) for r in recent_groups],
             "shared_subjects": [_fmt_subj(r) for r in shared_subjects],
+        }
+
+
+def list_user_groups(user_id: int) -> list[dict]:
+    """List all groups owned by user (for moving a card between groups)."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT g.id, g.name, g.subject_id, s.name AS subject_name
+            FROM groups g
+            JOIN subjects s ON s.id = g.subject_id
+            WHERE g.user_id = ?
+            ORDER BY s.name COLLATE NOCASE ASC, g.name COLLATE NOCASE ASC
+            """,
+            (user_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def search_cards(user_id: int, query: str, limit: int = 40) -> list[dict]:
+    q = f"%{query.strip()}%"
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                f.id, f.group_id, f.subtopic, f.question, f.answer, f.source,
+                CASE WHEN f.question_image != '' OR f.answer_image != '' THEN 1 ELSE 0 END AS has_image,
+                COALESCE(cp.status, 'unmarked') AS status,
+                g.name AS group_name,
+                s.id AS subject_id,
+                s.name AS subject_name,
+                s.color AS subject_color,
+                u.username AS owner_username,
+                CASE WHEN f.user_id = ? THEN 1 ELSE 0 END AS is_owner
+            FROM flashcards f
+            JOIN groups g ON g.id = f.group_id
+            JOIN subjects s ON s.id = g.subject_id
+            JOIN users u ON u.id = f.user_id
+            LEFT JOIN card_progress cp ON cp.card_id = f.id AND cp.user_id = ?
+            WHERE (f.user_id = ? OR g.is_public = 1 OR s.is_public = 1)
+              AND (
+                f.question LIKE ? COLLATE NOCASE
+                OR f.answer LIKE ? COLLATE NOCASE
+                OR f.subtopic LIKE ? COLLATE NOCASE
+                OR f.source LIKE ? COLLATE NOCASE
+                OR f.options_json LIKE ? COLLATE NOCASE
+              )
+            ORDER BY is_owner DESC, f.updated_at DESC, f.id DESC
+            LIMIT ?
+            """,
+            (user_id, user_id, user_id, q, q, q, q, q, limit),
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["has_image"] = bool(d["has_image"])
+            d["is_owner"] = bool(d["is_owner"])
+            out.append(d)
+        return out
+
+
+def get_study_queue(user_id: int, mode: str = "review", subject_id: int | None = None) -> dict:
+    """Return all cards marked for review or due for SRS across all accessible decks (or one subject)."""
+    now = utc_now()
+    params: list = [user_id, user_id]
+    if mode == "due":
+        cond = "(cp.status = 'review' OR (cp.next_review_at IS NOT NULL AND cp.next_review_at <= ?))"
+        params.append(now)
+    else:
+        cond = "cp.status = 'review'"
+
+    subj_cond = ""
+    if subject_id is not None:
+        subj_cond = "AND s.id = ?"
+        params.append(subject_id)
+
+    with get_conn() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT
+                f.id, f.group_id, f.user_id, f.subtopic, f.question, f.question_image,
+                f.options_json, f.answer, f.answer_image, f.source,
+                COALESCE(cp.status, 'unmarked') AS status,
+                COALESCE(cp.interval_days, 0) AS interval_days,
+                COALESCE(cp.streak, 0) AS streak,
+                cp.next_review_at,
+                f.sort_order, f.created_at, f.updated_at,
+                g.name AS group_name,
+                s.id AS subject_id,
+                s.name AS subject_name,
+                s.color AS subject_color
+            FROM card_progress cp
+            JOIN flashcards f ON f.id = cp.card_id
+            JOIN groups g ON g.id = f.group_id
+            JOIN subjects s ON s.id = g.subject_id
+            WHERE cp.user_id = ?
+              AND (f.user_id = ? OR g.is_public = 1 OR s.is_public = 1)
+              AND {cond}
+              {subj_cond}
+            ORDER BY
+              CASE WHEN cp.status = 'review' THEN 0 ELSE 1 END ASC,
+              COALESCE(cp.next_review_at, cp.updated_at) ASC,
+              f.id ASC
+            """,
+            params,
+        ).fetchall()
+
+        cards = []
+        for r in rows:
+            c = _deserialize_card(r)
+            c["is_owner"] = c["user_id"] == user_id
+            cards.append(c)
+
+        subject_name = None
+        if subject_id is not None:
+            srow = conn.execute("SELECT name FROM subjects WHERE id = ?", (subject_id,)).fetchone()
+            subject_name = srow["name"] if srow else None
+
+        return {
+            "mode": mode,
+            "subject_id": subject_id,
+            "subject_name": subject_name,
+            "cards": cards,
         }
 
 
@@ -451,6 +646,7 @@ def delete_subject(user_id: int, subject_id: int) -> tuple[bool, list[str]]:
 
 
 def get_subject_detail(user_id: int, subject_id: int) -> dict | None:
+    now = utc_now()
     with get_conn() as conn:
         subject = conn.execute(
             """
@@ -489,6 +685,8 @@ def get_subject_detail(user_id: int, subject_id: int) -> dict | None:
                 COUNT(f.id) AS card_count,
                 COALESCE(SUM(CASE WHEN COALESCE(cp.status, 'unmarked') = 'known' THEN 1 ELSE 0 END), 0) AS known_count,
                 COALESCE(SUM(CASE WHEN COALESCE(cp.status, 'unmarked') = 'review' THEN 1 ELSE 0 END), 0) AS review_count,
+                COALESCE(SUM(CASE WHEN COALESCE(cp.status, 'unmarked') = 'review'
+                    OR (cp.next_review_at IS NOT NULL AND cp.next_review_at <= ?) THEN 1 ELSE 0 END), 0) AS due_count,
                 COUNT(DISTINCT NULLIF(TRIM(f.subtopic), '')) AS subtopic_count
             FROM groups g
             LEFT JOIN flashcards f ON f.group_id = g.id
@@ -497,7 +695,7 @@ def get_subject_detail(user_id: int, subject_id: int) -> dict | None:
             GROUP BY g.id
             ORDER BY g.created_at ASC, g.id ASC
             """,
-            (user_id, subject_id),
+            (now, user_id, subject_id),
         ).fetchall()
 
         data = dict(subject)
@@ -597,6 +795,25 @@ def set_group_public(user_id: int, group_id: int, is_public: bool) -> dict | Non
         return d
 
 
+def rename_subtopic(user_id: int, group_id: int, old_name: str, new_name: str) -> int | None:
+    old_clean = old_name.strip()
+    new_clean = new_name.strip() or DEFAULT_SUBTOPIC
+    now = utc_now()
+    with get_conn() as conn:
+        grp = conn.execute(
+            "SELECT id FROM groups WHERE id = ? AND user_id = ?",
+            (group_id, user_id),
+        ).fetchone()
+        if not grp:
+            return None
+        cur = conn.execute(
+            "UPDATE flashcards SET subtopic = ?, updated_at = ? WHERE group_id = ? AND user_id = ? AND subtopic = ?",
+            (new_clean[:120], now, group_id, user_id, old_clean),
+        )
+        conn.execute("UPDATE groups SET updated_at = ? WHERE id = ?", (now, group_id))
+        return cur.rowcount
+
+
 def delete_group(user_id: int, group_id: int) -> tuple[bool, list[str]]:
     with get_conn() as conn:
         rows = conn.execute(
@@ -646,8 +863,10 @@ def get_group_detail(user_id: int, group_id: int, touch_studied: bool = True) ->
         if not is_owner and not effective_public:
             return None
 
-        if touch_studied and is_owner:
-            conn.execute("UPDATE groups SET last_studied_at = ? WHERE id = ?", (now, group_id))
+        if touch_studied:
+            _record_group_activity(conn, user_id, group_id, now)
+            if is_owner:
+                conn.execute("UPDATE groups SET last_studied_at = ? WHERE id = ?", (now, group_id))
 
         cards = conn.execute(
             """
@@ -655,6 +874,9 @@ def get_group_detail(user_id: int, group_id: int, touch_studied: bool = True) ->
                 f.id, f.group_id, f.subtopic, f.question, f.question_image, f.options_json,
                 f.answer, f.answer_image, f.source,
                 COALESCE(cp.status, 'unmarked') AS status,
+                COALESCE(cp.interval_days, 0) AS interval_days,
+                COALESCE(cp.streak, 0) AS streak,
+                cp.next_review_at,
                 f.sort_order, f.created_at, f.updated_at
             FROM flashcards f
             LEFT JOIN card_progress cp ON cp.card_id = f.id AND cp.user_id = ?
@@ -736,19 +958,18 @@ def clone_subject(user_id: int, source_subject_id: int, uploads_root: Path) -> d
         if not gdetail:
             continue
         new_grp = create_group(user_id, new_subj["id"], gdetail["name"], gdetail["description"], is_public=False)
-        cards_payload = []
-        for c in gdetail["cards"]:
-            cards_payload.append(
-                {
-                    "subtopic": c["subtopic"],
-                    "question": c["question"],
-                    "question_image": _copy_image_for_user(c["question_image"], user_id, uploads_root),
-                    "options": c["options"],
-                    "answer": c["answer"],
-                    "answer_image": _copy_image_for_user(c["answer_image"], user_id, uploads_root),
-                    "source": c["source"],
-                }
-            )
+        cards_payload = [
+            {
+                "subtopic": c["subtopic"],
+                "question": c["question"],
+                "question_image": _copy_image_for_user(c["question_image"], user_id, uploads_root),
+                "options": c["options"],
+                "answer": c["answer"],
+                "answer_image": _copy_image_for_user(c["answer_image"], user_id, uploads_root),
+                "source": c["source"],
+            }
+            for c in gdetail["cards"]
+        ]
         if cards_payload:
             bulk_create_cards(user_id, new_grp["id"], cards_payload)
     return new_subj
@@ -759,7 +980,6 @@ def clone_group(user_id: int, source_group_id: int, target_subject_id: int | Non
     if not gdetail:
         return None
     if target_subject_id is None:
-        # Reuse user's own subject with same name, or create it
         with get_conn() as conn:
             row = conn.execute(
                 "SELECT id FROM subjects WHERE user_id = ? AND lower(name) = lower(?) LIMIT 1",
@@ -805,7 +1025,7 @@ def create_card(
     answer_image: str = "",
 ) -> dict | None:
     now = utc_now()
-    subtopic = subtopic.strip() or "General"
+    subtopic = subtopic.strip() or DEFAULT_SUBTOPIC
     clean_options = [str(o).strip() for o in (options or []) if str(o).strip()]
     with get_conn() as conn:
         grp = conn.execute(
@@ -844,7 +1064,9 @@ def create_card(
         conn.execute("UPDATE subjects SET updated_at = ? WHERE id = ?", (now, grp["subject_id"]))
         row = conn.execute(
             """
-            SELECT id, group_id, subtopic, question, question_image, options_json, answer, answer_image, source, 'unmarked' AS status, sort_order, created_at, updated_at
+            SELECT id, group_id, subtopic, question, question_image, options_json, answer, answer_image, source,
+                   'unmarked' AS status, 0 AS interval_days, 0 AS streak, NULL AS next_review_at,
+                   sort_order, created_at, updated_at
             FROM flashcards WHERE id = ?
             """,
             (cur.lastrowid,),
@@ -874,7 +1096,7 @@ def bulk_create_cards(user_id: int, group_id: int, cards: list[dict]) -> list[di
             answer_image = str(item.get("answer_image", "")).strip()
             if (not question and not question_image) or (not answer and not answer_image):
                 continue
-            subtopic = str(item.get("subtopic", "")).strip() or "General"
+            subtopic = str(item.get("subtopic", "")).strip() or DEFAULT_SUBTOPIC
             source = str(item.get("source", "")).strip()
             raw_opts = item.get("options") or []
             clean_opts = [str(o).strip() for o in raw_opts if str(o).strip()] if isinstance(raw_opts, list) else []
@@ -908,7 +1130,9 @@ def bulk_create_cards(user_id: int, group_id: int, cards: list[dict]) -> list[di
             placeholders = ",".join("?" for _ in created_ids)
             rows = conn.execute(
                 f"""
-                SELECT id, group_id, subtopic, question, question_image, options_json, answer, answer_image, source, 'unmarked' AS status, sort_order, created_at, updated_at
+                SELECT id, group_id, subtopic, question, question_image, options_json, answer, answer_image, source,
+                       'unmarked' AS status, 0 AS interval_days, 0 AS streak, NULL AS next_review_at,
+                       sort_order, created_at, updated_at
                 FROM flashcards WHERE id IN ({placeholders}) ORDER BY sort_order ASC, id ASC
                 """,
                 created_ids,
@@ -927,19 +1151,31 @@ def update_card(
     source: str = "",
     question_image: str = "",
     answer_image: str = "",
+    target_group_id: int | None = None,
 ) -> tuple[dict | None, list[str]]:
     now = utc_now()
-    subtopic = subtopic.strip() or "General"
+    subtopic = subtopic.strip() or DEFAULT_SUBTOPIC
     clean_options = [str(o).strip() for o in (options or []) if str(o).strip()]
     q_img = question_image.strip()
     a_img = answer_image.strip()
     with get_conn() as conn:
         prev = conn.execute(
-            "SELECT question_image, answer_image FROM flashcards WHERE id = ? AND user_id = ?",
+            "SELECT group_id, question_image, answer_image FROM flashcards WHERE id = ? AND user_id = ?",
             (card_id, user_id),
         ).fetchone()
         if not prev:
             return None, []
+
+        new_group_id = prev["group_id"]
+        if target_group_id is not None and target_group_id != prev["group_id"]:
+            dst = conn.execute(
+                "SELECT id FROM groups WHERE id = ? AND user_id = ?",
+                (target_group_id, user_id),
+            ).fetchone()
+            if not dst:
+                return None, []
+            new_group_id = target_group_id
+
         removed_images: list[str] = []
         if prev["question_image"] and prev["question_image"] != q_img:
             removed_images.append(prev["question_image"])
@@ -949,10 +1185,12 @@ def update_card(
         conn.execute(
             """
             UPDATE flashcards
-            SET subtopic = ?, question = ?, question_image = ?, options_json = ?, answer = ?, answer_image = ?, source = ?, updated_at = ?
+            SET group_id = ?, subtopic = ?, question = ?, question_image = ?, options_json = ?,
+                answer = ?, answer_image = ?, source = ?, updated_at = ?
             WHERE id = ? AND user_id = ?
             """,
             (
+                new_group_id,
                 subtopic,
                 question,
                 q_img,
@@ -969,6 +1207,9 @@ def update_card(
             """
             SELECT f.id, f.group_id, f.subtopic, f.question, f.question_image, f.options_json,
                    f.answer, f.answer_image, f.source, COALESCE(cp.status, 'unmarked') AS status,
+                   COALESCE(cp.interval_days, 0) AS interval_days,
+                   COALESCE(cp.streak, 0) AS streak,
+                   cp.next_review_at,
                    f.sort_order, f.created_at, f.updated_at
             FROM flashcards f
             LEFT JOIN card_progress cp ON cp.card_id = f.id AND cp.user_id = ?
@@ -979,9 +1220,20 @@ def update_card(
         return _deserialize_card(row), removed_images
 
 
-def update_card_status(user_id: int, card_id: int, status: str) -> dict | None:
-    if status not in VALID_STATUSES:
+def update_card_status(
+    user_id: int,
+    card_id: int,
+    status: str | None = None,
+    rating: str | None = None,
+) -> dict | None:
+    """Update card status directly ('known'|'review'|'unmarked') or via SRS rating ('again'|'good'|'easy'|'unmarked')."""
+    if rating and rating not in VALID_RATINGS:
         return None
+    if status and status not in VALID_STATUSES:
+        return None
+    if not rating and not status:
+        return None
+
     now = utc_now()
     with get_conn() as conn:
         card = conn.execute(
@@ -1000,20 +1252,86 @@ def update_card_status(user_id: int, card_id: int, status: str) -> dict | None:
         if not is_owner and not (card["is_public"] or card["subject_is_public"]):
             return None
 
-        if status == "unmarked":
+        prev = conn.execute(
+            "SELECT status, interval_days, streak FROM card_progress WHERE user_id = ? AND card_id = ?",
+            (user_id, card_id),
+        ).fetchone()
+        prev_interval = prev["interval_days"] if prev else 0
+        prev_streak = prev["streak"] if prev else 0
+
+        # Resolve effective action
+        eff_rating = rating
+        if not eff_rating:
+            if status == "unmarked":
+                eff_rating = "unmarked"
+            elif status == "review":
+                eff_rating = "again"
+            else:
+                eff_rating = "good"
+
+        if eff_rating == "unmarked":
             conn.execute("DELETE FROM card_progress WHERE user_id = ? AND card_id = ?", (user_id, card_id))
-        else:
+            final_status = "unmarked"
+            new_interval = 0
+            new_streak = 0
+            next_review = None
+        elif eff_rating == "again":
+            final_status = "review"
+            new_interval = 0
+            new_streak = 0
+            next_review = now
             conn.execute(
                 """
-                INSERT INTO card_progress (user_id, card_id, status, updated_at)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(user_id, card_id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at
+                INSERT INTO card_progress (user_id, card_id, status, interval_days, streak, next_review_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, card_id) DO UPDATE SET
+                    status = excluded.status,
+                    interval_days = excluded.interval_days,
+                    streak = excluded.streak,
+                    next_review_at = excluded.next_review_at,
+                    updated_at = excluded.updated_at
                 """,
-                (user_id, card_id, status, now),
+                (user_id, card_id, final_status, new_interval, new_streak, next_review, now),
             )
+        else:
+            final_status = "known"
+            new_streak = prev_streak + 1
+            if eff_rating == "easy":
+                steps = [4, 10, 21, 45, 90]
+                new_interval = steps[min(new_streak - 1, len(steps) - 1)]
+                if prev_interval >= new_interval:
+                    new_interval = min(120, max(prev_interval * 2, new_interval))
+            else:  # good
+                steps = [1, 3, 7, 14, 30, 60]
+                new_interval = steps[min(new_streak - 1, len(steps) - 1)]
+                if prev_interval >= new_interval:
+                    new_interval = min(90, int(prev_interval * 1.8) + 1)
+            next_review = utc_after_days(new_interval)
+            conn.execute(
+                """
+                INSERT INTO card_progress (user_id, card_id, status, interval_days, streak, next_review_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, card_id) DO UPDATE SET
+                    status = excluded.status,
+                    interval_days = excluded.interval_days,
+                    streak = excluded.streak,
+                    next_review_at = excluded.next_review_at,
+                    updated_at = excluded.updated_at
+                """,
+                (user_id, card_id, final_status, new_interval, new_streak, next_review, now),
+            )
+
+        _record_group_activity(conn, user_id, card["group_id"], now)
         if is_owner:
             conn.execute("UPDATE groups SET last_studied_at = ? WHERE id = ?", (now, card["group_id"]))
-        return {"id": card["id"], "group_id": card["group_id"], "status": status}
+        return {
+            "id": card["id"],
+            "group_id": card["group_id"],
+            "status": final_status,
+            "interval_days": new_interval,
+            "streak": new_streak,
+            "next_review_at": next_review,
+        }
 
 
 def delete_card(user_id: int, card_id: int) -> tuple[bool, list[str]]:
