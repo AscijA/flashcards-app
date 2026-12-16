@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ImagePlus, Layers, Plus, Sparkles, X } from "lucide-react";
+import { ChevronDown, ImagePlus, Layers, Plus, Sparkles, Upload, X } from "lucide-react";
 import Dialog from "./Dialog";
 import { OcclusionEditor } from "./OcclusionImage";
 import { api, colorForKey, uploadImageFile } from "../lib/api";
@@ -38,6 +38,7 @@ export default function CardModal({
   const [source, setSource] = useState("");
 
   const [uploadingSide, setUploadingSide] = useState(null);
+  const [dragSide, setDragSide] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -50,6 +51,7 @@ export default function CardModal({
     setError("");
     setSaving(false);
     setUploadingSide(null);
+    setDragSide(null);
     setSplitOcclusionCards(false);
 
     if (card) {
@@ -107,8 +109,13 @@ export default function CardModal({
   };
 
   const handleFiles = async (side, fileList) => {
-    const files = Array.from(fileList || []).filter((f) => f.type.startsWith("image/"));
-    if (!files.length) return;
+    const all = Array.from(fileList || []);
+    if (!all.length) return;
+    const files = all.filter((f) => f.type.startsWith("image/"));
+    if (!files.length) {
+      setError("Podržane su samo slike (PNG, JPEG, WebP ili GIF).");
+      return;
+    }
     setError("");
     setUploadingSide(side);
     try {
@@ -131,14 +138,43 @@ export default function CardModal({
 
   const handlePaste = (side) => (e) => {
     const items = Array.from(e.clipboardData?.items || []);
-    const imgItem = items.find((i) => i.type && i.type.startsWith("image/"));
-    if (!imgItem) return;
-    const file = imgItem.getAsFile();
-    if (file) {
+    const imgItems = items.filter((i) => i.type && i.type.startsWith("image/"));
+    if (!imgItems.length) return;
+    const files = imgItems.map((i) => i.getAsFile()).filter(Boolean);
+    if (files.length) {
       e.preventDefault();
-      handleFiles(side, [file]);
+      handleFiles(side, files);
     }
   };
+
+  const dragHandlers = (side) => ({
+    onDragEnter: (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setDragSide(side);
+    },
+    onDragOver: (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+      if (dragSide !== side) setDragSide(side);
+    },
+    onDragLeave: (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.currentTarget.contains(e.relatedTarget)) {
+        setDragSide((cur) => (cur === side ? null : cur));
+      }
+    },
+    onDrop: (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setDragSide(null);
+      if (e.dataTransfer?.files?.length) {
+        handleFiles(side, e.dataTransfer.files);
+      }
+    },
+  });
 
   const wrapCloze = () => {
     const el = qTextRef.current;
@@ -193,7 +229,6 @@ export default function CardModal({
     setSaving(true);
     try {
       if (!isEdit && splitOcclusionCards && activeOcclusions.length > 1) {
-        // Generate 1 dedicated card per occlusion mask
         const cardsToCreate = activeOcclusions.map((mask, idx) => ({
           subtopic: subtopic.trim() || "Opće",
           tags: selectedTags,
@@ -263,6 +298,13 @@ export default function CardModal({
     }
   };
 
+  const optionalCount =
+    (selectedTags.length ? 1 : 0) +
+    (subtopic.trim() ? 1 : 0) +
+    (hint.trim() ? 1 : 0) +
+    (optionsText.trim() ? 1 : 0) +
+    (source.trim() ? 1 : 0);
+
   return (
     <Dialog open={open} title={isEdit ? "Uredi karticu" : "Nova kartica"} onClose={onClose}>
       <form
@@ -273,85 +315,12 @@ export default function CardModal({
       >
         {error && <div className="form-error">{error}</div>}
 
-        {isEdit && isOwner && siblingGroups.length > 1 && (
-          <div className="form-group">
-            <label className="form-label" htmlFor="cm-group">Grupa</label>
-            <select
-              id="cm-group"
-              className="form-select"
-              value={targetGroupId}
-              onChange={(e) => setTargetGroupId(Number(e.target.value))}
-            >
-              {siblingGroups.map((g) => (
-                <option key={g.id} value={g.id}>{g.name}</option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        <div className="form-group">
-          <label className="form-label">Tagovi kartice (opcionalno, više odabira)</label>
-          {availableTags.length > 0 && (
-            <div className="tag-picker">
-              {availableTags.map((t) => {
-                const active = selectedTags.some((x) => x.toLowerCase() === t.toLowerCase());
-                const c = colorForKey(t, availableTags);
-                return (
-                  <button
-                    key={t}
-                    type="button"
-                    className={`tag-chip${active ? " active" : ""}`}
-                    onClick={() => toggleTag(t)}
-                  >
-                    <span className={`dot color-${c}`} />
-                    {t}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          <div className="tag-add-row">
-            <input
-              className="form-input"
-              type="text"
-              placeholder="Novi tag (npr. Gljive, Virusi...)"
-              value={newTagInput}
-              onChange={(e) => setNewTagInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  addNewTag();
-                }
-              }}
-              maxLength={40}
-              style={{ minBlockSize: "2.15rem", fontSize: "0.9rem" }}
-            />
-            <button type="button" className="btn" onClick={addNewTag}>
-              <Plus size={14} /> Dodaj tag
-            </button>
-          </div>
-        </div>
-
-        <div className="form-group">
-          <label className="form-label" htmlFor="cm-subtopic">Podtema</label>
-          <input
-            id="cm-subtopic"
-            className="form-input"
-            list="cm-subtopic-list"
-            placeholder="npr. Opća mikologija"
-            value={subtopic}
-            onChange={(e) => setSubtopic(e.target.value)}
-            maxLength={120}
-          />
-          <datalist id="cm-subtopic-list">
-            {existingSubtopics.map((s) => (
-              <option key={s} value={s} />
-            ))}
-          </datalist>
-        </div>
-
-        {/* Front side */}
-        <div className="side-box" onPaste={handlePaste("q")}>
+        {/* Front side (Question + Drag & Drop Images) */}
+        <div
+          className={`side-box${dragSide === "q" ? " is-drag-over" : ""}`}
+          onPaste={handlePaste("q")}
+          {...dragHandlers("q")}
+        >
           <div className="side-box-head">
             <p className="side-box-title">Prednja strana (Pitanje)</p>
             <button type="button" className="btn ghost" onClick={wrapCloze} title="Sakrij označeni pojam kao {{pojam}}">
@@ -362,59 +331,75 @@ export default function CardModal({
             ref={qTextRef}
             className="form-textarea"
             rows={3}
-            placeholder="Unesi pitanje, {{sakriveni pojam}} ili zalijepi sliku (Ctrl+V)..."
+            placeholder="Unesi pitanje ili {{sakriveni pojam}}..."
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
           />
-          <div className="img-picker-row">
-            <input
-              ref={qFileRef}
-              type="file"
-              accept="image/*"
-              multiple
-              hidden
-              onChange={(e) => {
-                handleFiles("q", e.target.files);
-                e.target.value = "";
-              }}
-            />
-            <button
-              type="button"
-              className="btn"
-              disabled={uploadingSide === "q"}
-              onClick={() => qFileRef.current?.click()}
-            >
-              <ImagePlus size={14} />
-              {uploadingSide === "q" ? "Učitavam..." : qImages.length ? "Dodaj još slika" : "Dodaj sliku"}
-            </button>
-            {qImages.length > 0 && (
-              <button
-                type="button"
-                className={`btn${showOccEditor ? " active" : ""}`}
-                onClick={() => setShowOccEditor((v) => !v)}
-              >
-                <Layers size={14} />
-                Maskiraj sliku {occlusions.length ? `(${occlusions.length})` : ""}
-              </button>
-            )}
+
+          <input
+            ref={qFileRef}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            onChange={(e) => {
+              handleFiles("q", e.target.files);
+              e.target.value = "";
+            }}
+          />
+
+          <div
+            role="button"
+            tabIndex={0}
+            className={`dropzone${dragSide === "q" ? " is-drag-over" : ""}${uploadingSide === "q" ? " is-busy" : ""}`}
+            onClick={() => qFileRef.current?.click()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                qFileRef.current?.click();
+              }
+            }}
+          >
+            {dragSide === "q" ? <Upload size={15} /> : <ImagePlus size={15} />}
+            <span>
+              {uploadingSide === "q"
+                ? "Učitavam slike..."
+                : dragSide === "q"
+                ? "Pusti slike za prednju stranu"
+                : qImages.length
+                ? "Prevuci još slika ovdje, klikni ili Ctrl+V"
+                : "Prevuci slike ovdje, klikni za odabir ili Ctrl+V"}
+            </span>
           </div>
 
           {qImages.length > 0 && (
-            <div className="img-thumbs">
-              {qImages.map((url, idx) => (
-                <div className="img-thumb-item" key={`${url}-${idx}`}>
-                  <img src={url} alt={`Slika pitanja ${idx + 1}`} />
-                  <button
-                    type="button"
-                    className="img-thumb-rm"
-                    onClick={() => removeQImg(idx)}
-                    aria-label="Ukloni sliku"
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-              ))}
-            </div>
+            <>
+              <div className="img-thumbs">
+                {qImages.map((url, idx) => (
+                  <div className="img-thumb-item" key={`${url}-${idx}`}>
+                    <img src={url} alt={`Slika pitanja ${idx + 1}`} />
+                    <button
+                      type="button"
+                      className="img-thumb-rm"
+                      onClick={() => removeQImg(idx)}
+                      aria-label="Ukloni sliku"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div className="img-picker-row">
+                <button
+                  type="button"
+                  className={`btn${showOccEditor ? " active" : ""}`}
+                  onClick={() => setShowOccEditor((v) => !v)}
+                >
+                  <Layers size={14} />
+                  Maskiraj sliku {occlusions.length ? `(${occlusions.length})` : ""}
+                </button>
+              </div>
+            </>
           )}
 
           {showOccEditor && qImages.length > 0 && (
@@ -436,65 +421,60 @@ export default function CardModal({
           )}
         </div>
 
-        <div className="form-group">
-          <label className="form-label" htmlFor="cm-hint">Pomoć / Mnemonik (opcionalno, prikazuje se na klik)</label>
-          <input
-            id="cm-hint"
-            className="form-input"
-            placeholder="npr. Skraćenica ili asocijacija..."
-            value={hint}
-            onChange={(e) => setHint(e.target.value)}
-            maxLength={400}
-          />
-        </div>
-
-        <div className="form-group">
-          <label className="form-label" htmlFor="cm-opts">Ponuđeni odgovori (opcionalno, jedan po redu)</label>
-          <textarea
-            id="cm-opts"
-            className="form-textarea"
-            rows={2}
-            placeholder={"A) Prva opcija\nB) Druga opcija"}
-            value={optionsText}
-            onChange={(e) => setOptionsText(e.target.value)}
-          />
-        </div>
-
-        {/* Back side */}
-        <div className="side-box" onPaste={handlePaste("a")}>
+        {/* Back side (Answer + Drag & Drop Images) */}
+        <div
+          className={`side-box${dragSide === "a" ? " is-drag-over" : ""}`}
+          onPaste={handlePaste("a")}
+          {...dragHandlers("a")}
+        >
           <div className="side-box-head">
             <p className="side-box-title">Zadnja strana (Odgovor)</p>
-            <span className="form-hint" style={{ margin: 0 }}>Podržava **podebljano**, liste i | tabele |</span>
+            <span className="form-hint" style={{ margin: 0 }}>**podebljano**, liste i | tabele |</span>
           </div>
           <textarea
             className="form-textarea"
-            rows={4}
-            placeholder="Unesi odgovor ili zalijepi sliku (Ctrl+V)..."
+            rows={3}
+            placeholder="Unesi odgovor..."
             value={answer}
             onChange={(e) => setAnswer(e.target.value)}
           />
-          <div className="img-picker-row">
-            <input
-              ref={aFileRef}
-              type="file"
-              accept="image/*"
-              multiple
-              hidden
-              onChange={(e) => {
-                handleFiles("a", e.target.files);
-                e.target.value = "";
-              }}
-            />
-            <button
-              type="button"
-              className="btn"
-              disabled={uploadingSide === "a"}
-              onClick={() => aFileRef.current?.click()}
-            >
-              <ImagePlus size={14} />
-              {uploadingSide === "a" ? "Učitavam..." : aImages.length ? "Dodaj još slika" : "Dodaj sliku"}
-            </button>
+
+          <input
+            ref={aFileRef}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            onChange={(e) => {
+              handleFiles("a", e.target.files);
+              e.target.value = "";
+            }}
+          />
+
+          <div
+            role="button"
+            tabIndex={0}
+            className={`dropzone${dragSide === "a" ? " is-drag-over" : ""}${uploadingSide === "a" ? " is-busy" : ""}`}
+            onClick={() => aFileRef.current?.click()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                aFileRef.current?.click();
+              }
+            }}
+          >
+            {dragSide === "a" ? <Upload size={15} /> : <ImagePlus size={15} />}
+            <span>
+              {uploadingSide === "a"
+                ? "Učitavam slike..."
+                : dragSide === "a"
+                ? "Pusti slike za zadnju stranu"
+                : aImages.length
+                ? "Prevuci još slika ovdje, klikni ili Ctrl+V"
+                : "Prevuci slike ovdje, klikni za odabir ili Ctrl+V"}
+            </span>
           </div>
+
           {aImages.length > 0 && (
             <div className="img-thumbs">
               {aImages.map((url, idx) => (
@@ -514,17 +494,134 @@ export default function CardModal({
           )}
         </div>
 
-        <div className="form-group">
-          <label className="form-label" htmlFor="cm-src">Izvor (opcionalno)</label>
-          <input
-            id="cm-src"
-            className="form-input"
-            placeholder="npr. Predavanje 3, str. 42"
-            value={source}
-            onChange={(e) => setSource(e.target.value)}
-            maxLength={200}
-          />
-        </div>
+        {/* Collapsible Optional Fields */}
+        <details className="optional-collapse">
+          <summary className="optional-summary">
+            <span className="optional-summary-left">
+              <ChevronDown size={15} className="optional-chevron" />
+              <span>Opcionalno</span>
+              <span className="optional-summary-hint">Tagovi, podtema, pomoć, ponuđeni odgovori, izvor</span>
+            </span>
+            {optionalCount > 0 && (
+              <span className="quiet-tag">{optionalCount}</span>
+            )}
+          </summary>
+
+          <div className="optional-body">
+            {isEdit && isOwner && siblingGroups.length > 1 && (
+              <div className="form-group">
+                <label className="form-label" htmlFor="cm-group">Grupa</label>
+                <select
+                  id="cm-group"
+                  className="form-select"
+                  value={targetGroupId}
+                  onChange={(e) => setTargetGroupId(Number(e.target.value))}
+                >
+                  {siblingGroups.map((g) => (
+                    <option key={g.id} value={g.id}>{g.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="form-group">
+              <label className="form-label">Tagovi kartice (više odabira)</label>
+              {availableTags.length > 0 && (
+                <div className="tag-picker">
+                  {availableTags.map((t) => {
+                    const active = selectedTags.some((x) => x.toLowerCase() === t.toLowerCase());
+                    const c = colorForKey(t, availableTags);
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        className={`tag-chip${active ? " active" : ""}`}
+                        onClick={() => toggleTag(t)}
+                      >
+                        <span className={`dot color-${c}`} />
+                        {t}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="tag-add-row">
+                <input
+                  className="form-input"
+                  type="text"
+                  placeholder="Novi tag (npr. Gljive, Virusi...)"
+                  value={newTagInput}
+                  onChange={(e) => setNewTagInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      addNewTag();
+                    }
+                  }}
+                  maxLength={40}
+                  style={{ minBlockSize: "2.15rem", fontSize: "0.9rem" }}
+                />
+                <button type="button" className="btn" onClick={addNewTag}>
+                  <Plus size={14} /> Dodaj tag
+                </button>
+              </div>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="cm-subtopic">Podtema</label>
+              <input
+                id="cm-subtopic"
+                className="form-input"
+                list="cm-subtopic-list"
+                placeholder="npr. Opća mikologija"
+                value={subtopic}
+                onChange={(e) => setSubtopic(e.target.value)}
+                maxLength={120}
+              />
+              <datalist id="cm-subtopic-list">
+                {existingSubtopics.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="cm-hint">Pomoć / Mnemonik (prikazuje se na klik)</label>
+              <input
+                id="cm-hint"
+                className="form-input"
+                placeholder="npr. Skraćenica ili asocijacija..."
+                value={hint}
+                onChange={(e) => setHint(e.target.value)}
+                maxLength={400}
+              />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="cm-opts">Ponuđeni odgovori (jedan po redu)</label>
+              <textarea
+                id="cm-opts"
+                className="form-textarea"
+                rows={2}
+                placeholder={"A) Prva opcija\nB) Druga opcija"}
+                value={optionsText}
+                onChange={(e) => setOptionsText(e.target.value)}
+              />
+            </div>
+
+            <div className="form-group" style={{ marginBlockEnd: 0 }}>
+              <label className="form-label" htmlFor="cm-src">Izvor</label>
+              <input
+                id="cm-src"
+                className="form-input"
+                placeholder="npr. Predavanje 3, str. 42"
+                value={source}
+                onChange={(e) => setSource(e.target.value)}
+                maxLength={200}
+              />
+            </div>
+          </div>
+        </details>
 
         <div className="form-actions">
           <button type="button" className="btn" onClick={onClose}>Otkaži</button>
