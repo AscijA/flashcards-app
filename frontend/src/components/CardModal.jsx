@@ -432,8 +432,8 @@ export default function CardModal({
             <span className="form-hint" style={{ margin: 0 }}>**podebljano**, liste i | tabele |</span>
           </div>
           <textarea
-            className="form-textarea"
-            rows={3}
+            className="form-textarea answer-textarea"
+            rows={7}
             placeholder="Unesi odgovor..."
             value={answer}
             onChange={(e) => setAnswer(e.target.value)}
